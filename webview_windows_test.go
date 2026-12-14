@@ -1,0 +1,662 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/egoist/mygo"
+)
+
+// Optional end-to-end test of the embedded WebView2 page, canvas export,
+// and real MyGo IPC. It never shows a window or reads the desktop.
+var testStudio *Studio
+
+func TestMain(m *testing.M) {
+	if os.Getenv("SHIZHEN_WEB_TEST") != "1" {
+		os.Exit(m.Run())
+	}
+	web, err := fs.Sub(files, "web")
+	if err != nil {
+		panic(err)
+	}
+	mygo.App.SetName("拾帧界面测试")
+	mygo.SetFrontend(web)
+	testStudio = &Studio{ready: make(chan struct{})}
+	mygo.Protocol.HandleFunc("captures", testStudio.serve)
+	mygo.Bind(testStudio)
+	exit := make(chan int, 1)
+	mygo.App.WhenReady(func() {
+		go func() {
+			exit <- m.Run()
+			mygo.App.Quit()
+		}()
+	})
+	if err := mygo.App.Run(); err != nil {
+		panic(err)
+	}
+	os.Exit(<-exit)
+}
+
+func TestWebViewShortcuts(t *testing.T) {
+	s := testStudio
+	if s == nil {
+		t.Skip("set SHIZHEN_WEB_TEST=1 to exercise native hotkeys and WebView2")
+	}
+	dir := t.TempDir()
+	s.settings = filepath.Join(dir, "settings.json")
+	s.cfg = config{Folder: dir, Options: Options{ShotArea: "region", VideoArea: "region", Format: "png", FPS: 24, Audio: "off"},
+		Shortcuts: map[string]string{"shot": "Ctrl+Alt+Shift+F21", "video": "Ctrl+Alt+Shift+F22", "pause": "off"}}
+	mygo.RunOnMain(func() { s.bindShortcuts(mygo.GlobalShortcut) })
+	t.Cleanup(mygo.GlobalShortcut.UnregisterAll)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	s.main = mygo.NewWindow(mygo.WindowOptions{Width: 824, Height: 578, Hidden: true, DisableFocus: true, SkipTaskbar: true})
+	page := s.main.Page()
+	loaded := make(chan struct{}, 1)
+	page.OnDidFinishLoad(func() {
+		select {
+		case loaded <- struct{}{}:
+		default:
+		}
+	})
+	page.LoadURL("/")
+	select {
+	case <-loaded:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	check := func(js string) {
+		t.Helper()
+		v, err := page.EvalContext(ctx, js)
+		if err != nil || v != "ok" {
+			t.Fatalf("shortcut editor result %v, error %v", v, err)
+		}
+	}
+	check(`
+		await refresh();
+		if ($("#display") || $("#resolution") || "display" in state.options || $("#start").disabled) return "monitor selector";
+		$('[data-area="scroll"]').click();
+		await saving;
+		if (state.options.shotArea!=="scroll" || $("#start strong").textContent!=="选择长截图区域") return "scroll option";
+		$("#video").click();
+		if (!$('[data-area="scroll"]').hidden) return "scroll option shown in video";
+		$("#shot").click();
+		$('[data-area="region"]').click();
+		await saving;
+		$("#settings").click();
+		await $('[data-key="shot"]').onclick();
+		if(!keyEditor.open || document.activeElement!==$("#keyPreview")) return "missing focus";
+		if(keyEditor.scrollWidth>keyEditor.clientWidth) return "editor overflow";
+		const send=(code,opts={})=>keyEditor.dispatchEvent(new KeyboardEvent("keydown",{code,key:code,...opts}));
+		send("KeyA");
+		if(!$("#keySave").disabled) return "accepted bare letter";
+		send("F12");
+		if(!$("#keySave").disabled) return "accepted reserved key";
+		receiveShortcut("Ctrl+Alt+Shift+F22");
+		if(!$("#keySave").disabled || !$("#keyHint").textContent.includes("录屏")) return "accepted duplicate";
+		send("F23",{shiftKey:true,ctrlKey:true,altKey:true});
+		if(keyDraft!=="Ctrl+Alt+Shift+F23" || $("#keySave").disabled) return "invalid keydown";
+		await $("#keySave").onclick();
+		if (keyEditor.open) return $("#keyHint").textContent;
+		return $("#start kbd").textContent==="Ctrl + Alt + Shift + F23" ? "ok" : "stale start label";
+	`)
+	if mygo.GlobalShortcut.IsRegistered("Ctrl+Alt+Shift+F21") || !mygo.GlobalShortcut.IsRegistered("Ctrl+Alt+Shift+F23") {
+		t.Fatal("native key was not replaced")
+	}
+	check(`
+		await $('[data-key="pause"]').onclick();
+		$("#keyDefault").click();
+		if (keyDraft!=="" || keyBase.value!=="P") return "default button";
+		$('[data-mod="Shift"]').click();
+		keyBase.value="F24";
+		keyBase.dispatchEvent(new Event("change"));
+		await $("#keySave").onclick();
+		if(state.keys.pause!=="Ctrl+Alt+Shift+F24") return $("#keyHint").textContent;
+		await $('[data-key="pause"]').onclick();
+		$("#keyOff").click();
+		await $("#keySave").onclick();
+		if (state.keys.pause || $('[data-key="pause"] kbd').textContent!=="已停用") return "disable";
+		await $('[data-key="shot"]').onclick();
+		$("#keyOff").click();
+		$("#keyCancel").click();
+		return state.keys.shot==="Ctrl+Alt+Shift+F23" && !keyEditor.open ? "ok" : "cancel";
+	`)
+	if mygo.GlobalShortcut.IsRegistered("Ctrl+Alt+Shift+F24") {
+		t.Fatal("disabled key remains registered")
+	}
+	if _, err := os.Stat(s.settings); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWebViewEditorAndPicker(t *testing.T) {
+	s := testStudio
+	if s == nil {
+		t.Skip("set SHIZHEN_WEB_TEST=1 to exercise WebView2")
+	}
+	t.Cleanup(func() {
+		s.mu.Lock()
+		s.job, s.frozen = nil, nil
+		s.mu.Unlock()
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 35*time.Second)
+	defer cancel()
+	s.tools = mygo.NewWindow(mygo.WindowOptions{Width: 960, Height: 700, Hidden: true, Frameless: true,
+		DisableResize: true, DisableShadow: true, DisableMaximize: true, DisableMinimize: true,
+		DisableFocus: true, SkipTaskbar: true, Transparent: true})
+	page := s.tools.Page()
+	// The same transparent host must still support exclusion of the status bar.
+	s.tools.SetContentProtection(true)
+	var affinity uint32
+	if ok, _, e := borderUser.NewProc("GetWindowDisplayAffinity").Call(s.tools.NativeHandle(), uintptr(unsafe.Pointer(&affinity))); ok == 0 || affinity != 0x11 {
+		t.Fatalf("cannot exclude transparent control window: %x, %v", affinity, e)
+	}
+	s.tools.SetContentProtection(false)
+	page.LoadURL("/tools.html")
+	select {
+	case <-s.ready:
+	case <-ctx.Done():
+		t.Fatal("WebView2 did not initialize")
+	}
+
+	source := image.NewRGBA(image.Rect(0, 0, 800, 600))
+	for y := range 600 {
+		for x := range 800 {
+			source.SetRGBA(x, y, color.RGBA{R: byte(x), G: byte(y), B: 60, A: 255})
+		}
+	}
+	check := func(js string) {
+		t.Helper()
+		value, err := page.EvalContext(ctx, js)
+		if err != nil || value != "ok" {
+			t.Fatalf("page result %v, error %v", value, err)
+		}
+	}
+	var screens, targets []PickerRect
+	var cursor *PickerPoint
+	capturePicker := func() image.Image {
+		t.Helper()
+		raw, err := s.tools.CapturePage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		view, err := png.Decode(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	const checkMark = `
+		const box=$("#confirm").getBoundingClientRect(), mark=$("#confirm path").getBoundingClientRect();
+		const dx=mark.x+mark.width/2-box.x-box.width/2, dy=mark.y+mark.height/2-box.y-box.height/2;
+		if (!mark.width || Math.abs(dx)>.5 || Math.abs(dy)>.5) return "off-center checkmark: "+dx+", "+dy;
+		return "ok";
+	`
+	exercise := func(id int, kind, js string) selection {
+		t.Helper()
+		long, scrollPick := kind == "long", kind == "scroll"
+		if long || scrollPick {
+			kind = "shot"
+		}
+		j := &job{kind: kind, ctx: ctx, picker: id, selection: make(chan selection, 1), size: source.Bounds().Size(), allowScroll: kind == "shot" && !long}
+		j.prepared = make(chan bool, 1)
+		data, err := pickerImage(source, !long)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.mu.Lock()
+		s.job, s.frozen = j, data
+		s.mu.Unlock()
+		s.PickerReady(id-1, false)
+		state := ToolState{Stage: "select", Kind: kind, Width: j.size.X, Height: j.size.Y, Screens: screens, Picker: id, Copy: true, ScrollPick: scrollPick, Long: long, Full: long}
+		state.Windows, state.Cursor = targets, cursor
+		if err := toolsChanged.Emit(s.tools, state); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case ok := <-j.prepared:
+			if !ok || s.tools.IsVisible() {
+				t.Fatalf("picker %d failed to prepare off screen", id)
+			}
+		case <-ctx.Done():
+			t.Fatal("image ready callback missing")
+		}
+		check(fmt.Sprintf(`
+			return ready && state.picker===%d && frozen.complete && !picker.classList.contains("preparing") ? "ok" : "premature reveal";
+		`, id))
+		if id == 1 {
+			// Inspect a rendered frame from the test WebView itself. No desktop
+			// pixels or user input are involved. Every source pixel has B=60.
+			check(`area={x:180,y:120,w:440,h:330};renderControls();return "ok"`)
+			view := capturePicker()
+			w, h := view.Bounds().Dx(), view.Bounds().Dy()
+			for _, p := range []image.Point{image.Pt(w/2, h/2), image.Pt(w/12, h/2), image.Pt(11*w/12, h/2), image.Pt(w/2, h/12), image.Pt(w/2, 11*h/12)} {
+				_, _, b, a := view.At(p.X, p.Y).RGBA()
+				want := 56
+				if p.X == w/2 && p.Y == h/2 {
+					want = 60
+				}
+				if got := int(b >> 8); a == 0 || got < want-1 || got > want+1 {
+					t.Fatalf("unexpected picker pixel at %v, B=%d A=%d", p, got, a>>8)
+				}
+			}
+		}
+		check(js + `
+            return submitting ? "ok" : $("#notice").textContent;
+        `)
+		if kind == "shot" && !scrollPick {
+			check(checkMark)
+		} else {
+			check(`
+				const icon=$("#confirm i").getBoundingClientRect(), label=$("#confirm span");
+				if (label.textContent!==(state.scrollPick ? "开始长截图" : "开始录制")) return "missing label";
+				return icon.right<label.getBoundingClientRect().left ? "ok" : "overlapping confirm label";
+			`)
+		}
+		select {
+		case p := <-j.selection:
+			return p
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+			return selection{}
+		}
+	}
+	shot := exercise(1, "shot", `
+        area={x:20,y:10,w:600,h:400};
+        renderControls();
+        for (const kind of ["box","arrow","ellipse","pen","highlighter","mosaic","number"]){
+            changeTool(kind);
+            const a=createMark(kind==="box"?{x:50,y:35}:{x:160,y:130});
+            extendMark(a,{x:360,y:240},false);
+            ink.commit([...ink.entries,a]);
+        }
+        changeTool("text");
+        beginText({x:190,y:300});
+        if (document.activeElement!==writing) return "text field did not receive focus";
+        writing.value="图片标注";
+        endText(true);
+        historyStep(false);
+        if(ink.entries.length!==7) return "undo";
+        historyStep(true);
+        if(ink.entries.length!==8) return "redo";
+        await submit("save");
+    `)
+	if shot.action != "save" || shot.ink == nil || shot.rect != image.Rect(20, 10, 620, 410) {
+		t.Fatalf("bad image selection %v", shot.rect)
+	}
+	out := shot.flatten(source)
+	if out.At(30, 25) != (color.RGBA{255, 56, 76, 255}) || out.At(1, 1) != source.At(21, 11) {
+		t.Fatalf("wrong pixels after export %v %v", out.At(30, 25), out.At(1, 1))
+	}
+	video := exercise(2, "video", `
+        selectAll();
+        $("#width").value=641;
+        $("#height").value=361;
+        resizeArea();
+        document.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",shiftKey:true}));
+        await submit("record");
+    `)
+	if video.rect != image.Rect(10, 0, 650, 360) || video.action != "record" || video.ink != nil {
+		t.Fatalf("bad movie selection %v", video.rect)
+	}
+	for i, mode := range []string{"shot", "scroll"} {
+		region := exercise(3+i, mode, `
+			area={x:50,y:25,w:475,h:530};
+			renderControls();
+			if(state.scrollPick) {
+				if(!$("#drawing").hidden || confirmAction()!=="scroll") return "scroll picker";
+				await $("#confirm").onclick();
+			} else {
+				if($("#scrollStart").hidden) return "no long shot button";
+				for (const button of [$("#scrollStart"),$("#confirm")]) {
+					if (button.textContent.trim() || !button.querySelector("svg") || !button.title || !button.getAttribute("aria-label")) return "missing icon-only button";
+					if (button.offsetWidth!==$("#undo").offsetWidth) return "unexpected button width";
+				}
+				await $("#scrollStart").onclick();
+			}
+		`)
+		if region.action != "scroll" || region.rect != image.Rect(50, 25, 525, 555) || region.ink != nil {
+			t.Fatalf("bad scroll selection %+v", region)
+		}
+	}
+	check(`
+		update({stage:"scroll",kind:"shot",width:475,height:3020,hint:"继续滚动"});
+		if($("#scrollBar").hidden || !picker.hidden || !bar.hidden || !$("#scrollSize").textContent.includes("3020")) return "scroll controls";
+		if($("#scrollAuto").disabled || $("#scrollAuto").textContent!=="自动滚动") return "missing auto scroll";
+		update({...state,autoScroll:true});
+		if($("#scrollAuto").getAttribute("aria-pressed")!=="true" || $("#scrollAuto").textContent!=="暂停滚动") return "auto scroll toggle";
+		update({...state,autoScroll:false,scrollFull:true});
+		if(!$("#scrollAuto").disabled || $("#scrollFinish").disabled) return "scroll limit controls";
+		update({stage:"hidden"});
+		return $("#scrollBar").hidden ? "ok" : "controls remained visible";
+	`)
+	source = image.NewRGBA(image.Rect(0, 0, 475, 3020))
+	long := exercise(5, "long", `
+		if (!$("#scrollStart").hidden || $("#longView").hidden || longRange.hidden || area.h!==3020) return "bad long view";
+		const y=viewport.y;
+		picker.dispatchEvent(new WheelEvent("wheel",{deltaY:2000}));
+		if (viewport.y!==y-2000) return "cannot scroll";
+		$("#toggleFit").click();
+		if (!longRange.hidden || toScreen(area).h>innerHeight) return "fit failed";
+		$("#toggleFit").click();
+		if(viewport.y!==y-2000) return "position not restored";
+		changeTool("box");
+		const a=createMark({x:40,y:2120});
+		extendMark(a,{x:190,y:2340},false);
+		ink.commit([a]);
+		await submit("save");
+	`)
+	if long.rect != source.Bounds() || long.ink == nil || long.flatten(source).At(40, 2120) != (color.RGBA{255, 56, 76, 255}) {
+		t.Fatal("long image export changed size or mark location")
+	}
+	// Check the real Windows desktop geometry without reading its pixels.
+	layout, err := desktopLayout(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("hidden picker on %d monitor(s): %v", len(layout.screens), layout.bounds)
+	windows := windowTargets(layout)
+	t.Logf("detected %d window rectangles", len(windows))
+	for _, r := range windows {
+		if r.X < 0 || r.Y < 0 || r.X+r.W > layout.bounds.Dx() || r.Y+r.H > layout.bounds.Dy() {
+			t.Fatalf("candidate outside the frozen desktop: %+v", r)
+		}
+	}
+	checkBounds := func(r image.Rectangle) {
+		t.Helper()
+		if err := placePicker(s.tools, r); err != nil {
+			t.Fatal(err)
+		}
+		check(fmt.Sprintf(`
+			for (let i=0;i<30;i++) {
+				if (Math.abs(innerWidth*devicePixelRatio-%d)<2 && Math.abs(innerHeight*devicePixelRatio-%d)<2) return "ok";
+				await new Promise(resolve=>setTimeout(resolve,40));
+			}
+			return [innerWidth,innerHeight,devicePixelRatio].join(" ");
+		`, r.Dx(), r.Dy()))
+	}
+	for _, m := range layout.screens {
+		t.Logf("display %v, scale %.2f", m.bounds, m.display.ScaleFactor)
+		checkBounds(layout.bounds)
+		s.mini(&job{screen: m, videoRect: m.bounds})
+		if got := s.tools.Bounds(); got != controllerBounds(m.display, m.bounds, m.bounds) {
+			t.Errorf("controller placed at %+v on %v", got, m.bounds)
+		}
+		checkBounds(m.bounds)
+		check(checkMark)
+	}
+
+	// Use an offset secondary display and synthetic pixels to test selection,
+	// toolbar placement, physical crop and annotation export together.
+	checkBounds(image.Rect(-1200, -120, 1200, 880))
+	screens = []PickerRect{{1200, 120, 1200, 880}, {0, 0, 1200, 1000}}
+	source = image.NewRGBA(image.Rect(0, 0, 2400, 1000))
+	source.SetRGBA(125, 165, color.RGBA{R: 80, A: 255})
+	secondary := exercise(6, "shot", `
+		const pos=(x,y)=>({clientX:x*viewport.sx,clientY:y*viewport.sy,pointerId:9,target:picker,button:0,isPrimary:true,preventDefault(){}});
+		picker.onpointermove(pos(1500,200));
+		if ($("#hint").getBoundingClientRect().left < innerWidth/2) return "hint on wrong display";
+		picker.onpointermove(pos(500,500));
+		if ($("#hint").getBoundingClientRect().right > innerWidth/2) return "hint did not follow pointer";
+		document.dispatchEvent(new KeyboardEvent("keydown",{key:"a",ctrlKey:true}));
+		if(area.x!==0 || area.w!==1200 || area.h!==1000) return "wrong full screen";
+		$('[data-action="reset"]').click();
+		picker.setPointerCapture=()=>{}; // synthetic pointers do not have a native ID
+		picker.onpointerdown(pos(120,160));
+		picker.onpointermove(pos(620,560));
+		picker.onpointerup(pos(620,560));
+		picker.onpointerdown(pos(300,300));
+		for (let i=1;i<=500;i++) picker.onpointermove(pos(300+i,300+i/4));
+		if (!pendingPaint || area.x!==620 || area.y!==285) return "lost drag samples";
+		picker.onpointerup(pos(820,430));
+		if (pendingPaint || area.x!==640 || area.y!==290) return "stale release";
+		const rect=frame.getBoundingClientRect(), band=shades[2].getBoundingClientRect();
+		if (Math.abs(rect.left-640*viewport.sx)>.1 || Math.abs(rect.top-290*viewport.sy)>.1 ||
+			Math.abs(rect.left-band.right)>.1 || Math.abs(rect.bottom-band.bottom)>.1) return "frame and mask detached";
+		picker.onpointerdown(pos(820,430));
+		picker.onpointermove(pos(1400,340));
+		cancelGesture();
+		if (pendingPaint || area.x!==640) return "cancelled frame still scheduled";
+		picker.onpointerdown(pos(820,430));
+		picker.onpointerup(pos(300,300));
+		delete picker.setPointerCapture;
+		changeTool("box");
+		const a=createMark({x:145,y:185});
+		extendMark(a,{x:270,y:270},false);
+		ink.commit([a]);
+		for(const el of [toolbar,palette,caption]) {
+			const b=el.getBoundingClientRect();
+			if(b.left<0 || b.right>innerWidth/2 || b.top<0 || b.bottom>innerHeight) return el.id+" off display";
+		}
+		await submit("save");
+	`)
+	if secondary.rect != image.Rect(120, 160, 620, 560) || secondary.ink == nil {
+		t.Fatalf("bad second screen crop %v", secondary.rect)
+	}
+	crop := secondary.flatten(source)
+	if crop.At(5, 5) != source.At(125, 165) || crop.At(25, 25) != (color.RGBA{255, 56, 76, 255}) {
+		t.Fatal("second screen pixels or annotations shifted")
+	}
+	primary := exercise(7, "video", `
+		picker.onpointermove({clientX:innerWidth*.75,clientY:innerHeight*.5});
+		$("#whole").click();
+		const b=toolbar.getBoundingClientRect();
+		if(b.left<innerWidth/2 || b.right>innerWidth || b.top<innerHeight*.12) return "movie controls on wrong display";
+		await submit("record");
+	`)
+	if primary.rect != image.Rect(1200, 120, 2400, 1000) {
+		t.Fatalf("wrong full screen video %v", primary.rect)
+	}
+	scroll := exercise(8, "scroll", `
+		area={x:1020,y:200,w:640,h:400};
+		renderControls();
+		if (toolbar.getBoundingClientRect().left<innerWidth/2) return "cross-screen toolbar";
+		area={x:160,y:250,w:390,h:680};
+		renderControls();
+		if (toolbar.getBoundingClientRect().right>innerWidth/2) return "wrong scroll display";
+		await $("#confirm").onclick();
+	`)
+	if scroll.action != "scroll" || scroll.rect != image.Rect(160, 250, 550, 930) {
+		t.Fatalf("wrong scroll crop %v", scroll.rect)
+	}
+	targets = []PickerRect{{300, 200, 600, 380}, {100, 100, 950, 820}, {1320, 180, 710, 620}}
+	cursor = &PickerPoint{360, 345}
+	const pointer = `
+		const pos=(x,y)=>({clientX:x*viewport.sx,clientY:y*viewport.sy,pointerId:9,target:picker,button:0,isPrimary:true,preventDefault(){}});
+		picker.setPointerCapture=()=>{};
+	`
+	snapped := exercise(9, "shot", pointer+`
+		if (area || hoverWindow!==state.windows[0] || !frame.classList.contains("preview") ||
+			frame.hidden || !toolbar.hidden || getComputedStyle(frame.querySelector("b")).display!=="none") return "initial window preview";
+		picker.onpointermove(pos(900,260));
+		if (hoverWindow!==state.windows[1]) return "edge of front window";
+		picker.onpointermove(pos(1500,360));
+		if (hoverWindow!==state.windows[2] || caption.getBoundingClientRect().left<innerWidth/2) return "other monitor";
+		document.dispatchEvent(new KeyboardEvent("keydown",{key:"Alt",altKey:true}));
+		if (!frame.hidden || hoverWindow) return "Alt bypass";
+		document.dispatchEvent(new KeyboardEvent("keyup",{key:"Alt"}));
+		if (hoverWindow!==state.windows[2]) return "Alt release";
+		picker.onpointermove(pos(40,40));
+		if (!frame.hidden || hoverWindow) return "desktop should not snap";
+		picker.onpointerdown(pos(380,310));
+		picker.onpointermove(pos(480,400));
+		picker.onpointerup(pos(610,490));
+		if(area.x!==380 || area.y!==310 || area.w!==230 || area.h!==180) return "drag should override snap";
+		$('[data-action="reset"]').click();
+		picker.onpointerdown(pos(400,320));
+		picker.onpointerup(pos(401,321));
+		picker.onpointermove(pos(1600,440));
+		if (hoverWindow || frame.classList.contains("preview") || toolbar.hidden || area.w!==600 || area.h!==380) return "snap not locked";
+		delete picker.setPointerCapture;
+		await submit("save");
+	`)
+	if snapped.rect != image.Rect(300, 200, 900, 580) || snapped.action != "save" {
+		t.Fatalf("window selection %+v", snapped)
+	}
+	selectedScroll := exercise(10, "scroll", pointer+`
+		picker.onpointerdown(pos(1430,310));
+		picker.onpointerup(pos(1430,310));
+		delete picker.setPointerCapture;
+		await $("#confirm").onclick();
+	`)
+	if selectedScroll.rect != image.Rect(1320, 180, 2030, 800) || selectedScroll.action != "scroll" {
+		t.Fatalf("scroll window selection %+v", selectedScroll)
+	}
+	// At fractional DPI a scaled 1px layer can rasterize wider than its DOM
+	// bounds. Check the actual light and dark pixels, including on a spanned desktop.
+	displays := []image.Rectangle{layout.bounds}
+	if len(layout.screens) > 1 {
+		for _, m := range layout.screens {
+			displays = append(displays, m.bounds)
+		}
+	}
+	for i, display := range displays {
+		checkBounds(display)
+		screens = nil
+		if display == layout.bounds {
+			screens = layout.pickerScreens()
+		}
+		source = image.NewRGBA(image.Rectangle{Max: display.Size()})
+		draw.Draw(source, source.Bounds(), image.White, image.Point{}, draw.Src)
+		if i == 0 && len(windows) > 0 {
+			// Use the real window stack over a synthetic background. Dispatch
+			// pointer movements through the DOM before the first mouse press.
+			targets, cursor = windows, pickerCursor(layout.bounds)
+			picked := exercise(11, "shot", pointer+`
+				let last;
+				for (const r of state.windows) {
+					const x=r.x+Math.floor(r.w/2),y=r.y+Math.floor(r.h/2);
+					if (state.windows.find(w=>hasPixel(w,x,y))!==r) continue;
+					last=pos(x,y);
+					const el=document.elementFromPoint(last.clientX,last.clientY);
+					el.dispatchEvent(new PointerEvent("pointermove",{...last,bubbles:true}));
+					const b=frame.getBoundingClientRect();
+					if (area || frame.hidden || !toolbar.hidden || hoverWindow!==r ||
+						Math.abs(b.left-r.x*viewport.sx)>.1 || Math.abs(b.top-r.y*viewport.sy)>.1 ||
+						Math.abs(b.width-r.w*viewport.sx)>.1 || Math.abs(b.height-r.h*viewport.sy)>.1)
+						return "native window not highlighted on hover";
+				}
+				picker.onpointerdown(last);
+				picker.onpointerup(last);
+				delete picker.setPointerCapture;
+				await submit("save");
+			`)
+			if !slices.Contains(windows, pickerRect(picked.rect)) {
+				t.Fatalf("hovered window crop %v not found on desktop", picked.rect)
+			}
+		}
+		r := image.Rect(588, 243, 1074, 543)
+		if i == 0 {
+			r = r.Sub(display.Min)
+		}
+		if !r.In(source.Bounds().Inset(96)) {
+			r = source.Bounds().Inset(min(display.Dx(), display.Dy()) / 4)
+		}
+		// One-pixel stripes reveal any interpolation of the desktop preview.
+		// Keep red constant for the independent mask test below.
+		center := r.Min.Add(r.Size().Div(2))
+		lines := image.Rectangle{Min: center, Max: center}.Inset(-32)
+		for y := lines.Min.Y; y < lines.Max.Y; y++ {
+			for x := lines.Min.X; x < lines.Max.X; x++ {
+				source.SetRGBA(x, y, color.RGBA{255, byte(x % 2 * 255), byte(y % 2 * 255), 255})
+			}
+		}
+		targets = []PickerRect{pickerRect(r)}
+		cursor = &PickerPoint{r.Min.X + 40, r.Min.Y + 40}
+		shot := exercise(12+i, "shot", pointer+`
+			const b=frozen.getBoundingClientRect();
+			if (b.left || b.top || Math.abs(b.width*devicePixelRatio-state.width)>.1 ||
+				Math.abs(b.height*devicePixelRatio-state.height)>.1) return "desktop pixels stretched";
+			const e=pos(state.cursor.x,state.cursor.y);
+			picker.onpointerdown(e);
+			picker.onpointerup(e);
+			delete picker.setPointerCapture;
+			await submit("save");
+		`)
+		if shot.rect != r {
+			t.Fatalf("unexpected snap %v, want %v", shot.rect, r)
+		}
+		// Keep the toolbar and dimension label shadows out of the samples.
+		check(`toolbar.hidden=caption.hidden=true; return "ok"`)
+		view := capturePicker()
+		scale, err := page.EvalContext(ctx, "return devicePixelRatio")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("mask on %v at scale %v, frame %v, selection %v", display, scale, view.Bounds(), r)
+		misses := 0
+		for y := lines.Min.Y; y < lines.Max.Y; y++ {
+			for x := lines.Min.X; x < lines.Max.X; x++ {
+				if got, want := color.RGBAModel.Convert(view.At(x, y)), source.RGBAAt(x, y); got != want {
+					if misses == 0 {
+						t.Logf("first preview mismatch at %d,%d: %v, want %v", x, y, got, want)
+					}
+					misses++
+				}
+			}
+		}
+		if misses > 0 {
+			t.Errorf("%d preview pixels resampled at scale %v", misses, scale)
+		}
+		// A short selection at the bottom puts the toolbar above the frame.
+		// Leave room for the size label even with the color palette open.
+		check(`
+			const s=state.screens?.[0] || {x:0,y:0,w:state.width,h:state.height};
+			if (s.w<1110 || s.h<570 || s.w*viewport.sx<530) return "ok";
+			const bounds=toScreen(s);
+			for (const [x,w] of [[275,772],[10,180]]) {
+				area={x:s.x+x,y:s.y+s.h-150,w,h:121};
+				for (const toolName of ["move","arrow"]) {
+					changeTool(toolName);
+					const b=toolbar.getBoundingClientRect(),c=caption.getBoundingClientRect();
+					const p=palette.hidden ? b : palette.getBoundingClientRect();
+					if (b.width>505 || b.height>35 || b.bottom>=frame.getBoundingClientRect().top ||
+						b.left<bounds.x || b.right>bounds.x+bounds.w) return "oversized or misplaced toolbar";
+					if (c.left<bounds.x || c.top<bounds.y || (c.right>b.left && c.bottom>p.top))
+						return "size label clipped or obscured";
+					for (const button of toolbar.querySelectorAll("button:not(#grip)")) {
+						if (button.offsetWidth && (button.offsetWidth<24 || button.offsetHeight<24)) return "small target";
+					}
+				}
+			}
+			return "ok";
+		`)
+		for _, x := range []int{r.Min.X - 48, r.Min.X + 24, r.Min.X + r.Dx()/2, r.Max.X - 24, r.Max.X + 48} {
+			for y := r.Min.Y - 48; y < r.Max.Y+48; y++ {
+				p := image.Pt(x, y)
+				if p.In(r.Inset(-18)) && !p.In(r.Inset(18)) {
+					continue // Blue frame and handles.
+				}
+				want := 153 // #07173369 over white, once.
+				if p.In(r) {
+					want = 255
+				}
+				red, _, _, _ := view.At(x, y).RGBA()
+				if got := int(red >> 8); got < want-2 || got > want+2 {
+					t.Fatalf("mask at %v: red=%d, want %d at scale %v", p, got, want, scale)
+				}
+			}
+		}
+	}
+
+	check(`
+        update({stage:"recording",kind:"video",seconds:90,paused:true});
+        if (!bar.classList.contains("paused") || $("#status").textContent!=="00:01:30" || !picker.hidden) return "paused";
+        update({stage:"recording",kind:"video",seconds:91,paused:false});
+        if (bar.classList.contains("paused") || $("#status").textContent!=="00:01:31") return "resume";
+        update({stage:"hidden"});
+        return bar.hidden && picker.hidden ? "ok" : "cleanup";
+    `)
+}
