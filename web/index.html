@@ -55,12 +55,24 @@
           <span class="value" id="formatValue"></span><i data-icon="down"></i>
           <select id="format" aria-label="图片格式"><option value="png">PNG</option><option value="jpg">JPG</option></select>
         </label>
-        <label class="setting video-only" hidden>
+        <div class="setting scope video-only" hidden>
+          <i data-icon="video"></i><span id="videoFormatLabel">录制格式</span>
+          <div role="group" aria-labelledby="videoFormatLabel" class="area-options">
+            <button data-video-format="mp4" aria-pressed="true">MP4</button>
+            <button data-video-format="gif" aria-pressed="false" title="循环播放的无声动图">GIF</button>
+          </div>
+        </div>
+        <label class="setting mp4-only" hidden>
           <i data-icon="film"></i><span>录制帧率</span>
           <span class="value" id="fpsValue"></span><i data-icon="down"></i>
           <select id="fps" aria-label="录制帧率"><option value="15">15 FPS</option><option value="24">24 FPS</option><option value="30">30 FPS</option></select>
         </label>
-        <label class="setting video-only" hidden>
+        <label class="setting gif-only" hidden>
+          <i data-icon="film"></i><span>录制帧率</span>
+          <span class="value" id="gifFPSValue"></span><i data-icon="down"></i>
+          <select id="gifFPS" aria-label="GIF 录制帧率"><option value="5">5 FPS</option><option value="10">10 FPS</option><option value="15">15 FPS</option></select>
+        </label>
+        <label class="setting mp4-only" hidden>
           <i data-icon="sound"></i><span>声音来源</span>
           <span class="value" id="audioValue"></span><i data-icon="down"></i>
           <select id="audio" aria-label="声音来源"><option value="off">静音</option><option value="system">系统声音</option><option value="mic">麦克风</option></select>
@@ -117,7 +129,7 @@
       <label>登录 Windows 时在后台启动<input class="switch" id="openAtLogin" type="checkbox" role="switch"></label>
     </div>
     <p id="trayHint" hidden>系统托盘不可用，关闭主窗口将退出拾帧。</p>
-    <footer><span>拾帧 1.7.9</span><button class="soft" id="notices">开源许可</button><button class="soft" id="exit">退出拾帧</button></footer>
+    <footer><span>拾帧 1.8.0</span><button class="soft" id="notices">开源许可</button><button class="soft" id="exit">退出拾帧</button></footer>
   </div>
 </dialog>
 <dialog id="shortcutEditor" aria-labelledby="shortcutTitle">

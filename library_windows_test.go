@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"image/gif"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -138,6 +139,82 @@ func TestPublishAndPreview(t *testing.T) {
 	s.serve(response, httptest.NewRequest(http.MethodGet, "/selection", nil))
 	if response.Code != 404 {
 		t.Fatal("frozen screen still available after capture")
+	}
+}
+
+func saveTestGIF(t *testing.T, dir string) string {
+	t.Helper()
+	colors := color.Palette{color.Black, color.White}
+	r := image.Rect(0, 0, 120, 80)
+	first, second := image.NewPaletted(r, colors), image.NewPaletted(r, colors)
+	draw.Draw(second, r, image.White, image.Point{}, draw.Src)
+	var data bytes.Buffer
+	if err := gif.EncodeAll(&data, &gif.GIF{Image: []*image.Paletted{first, second}, Delay: []int{10, 10}}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, ".shizhen-test.gif")
+	if err := os.WriteFile(path, data.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	name, err := publish(path, "gif")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return name
+}
+
+func TestGIFLibrary(t *testing.T) {
+	dir := t.TempDir()
+	s := Studio{cfg: config{Folder: dir}}
+	name := saveTestGIF(t, dir)
+	items, err := s.Recent()
+	if err != nil || len(items) != 1 || items[0].Name != name {
+		t.Fatal(items, err)
+	}
+	if s.Edit(name) == nil || s.CopyImage(name) == nil {
+		t.Fatal("GIF treated as a still image")
+	}
+	for query, kind := range map[string]string{"": "gif", "?poster=1": "png"} {
+		w := httptest.NewRecorder()
+		s.serve(w, httptest.NewRequest(http.MethodGet, "/"+name+query, nil))
+		if w.Code != 200 || w.Header().Get("Content-Type") != "image/"+kind {
+			t.Fatal(w.Code, w.Header())
+		}
+		if kind == "gif" {
+			g, err := gif.DecodeAll(w.Body)
+			if err != nil || len(g.Image) != 2 {
+				t.Fatal("animation lost", err)
+			}
+		} else if _, format, err := image.Decode(w.Body); err != nil || format != "png" {
+			t.Fatal("bad GIF poster", err)
+		}
+	}
+}
+
+func TestRecordingOptions(t *testing.T) {
+	j := job{kind: "video", videoRect: image.Rect(-100, 20, 40, 110)}
+	o := &j.config.Options
+	*o = Options{ShotArea: "region", VideoArea: "full", Audio: "system", VideoCursor: true, FPS: 24, Format: "png"}
+	if p := j.recordingOptions(); !o.valid() || p.Format != "mp4" || p.FPS != 24 || p.Audio != "system" {
+		t.Fatal("legacy options", p)
+	}
+	o.VideoFormat = "gif"
+	if p := j.recordingOptions(); p.FPS != 10 || p.Audio != "off" || p.Format != "gif" || !p.Cursor || p.Rect != j.videoRect {
+		t.Fatal(p)
+	}
+	for _, fps := range []int{5, 10, 15} {
+		o.GIFFPS = fps
+		if !o.valid() || j.recordingOptions().FPS != fps || o.Audio != "system" || o.FPS != 24 {
+			t.Fatal(o)
+		}
+	}
+	o.GIFFPS = 30
+	if o.valid() {
+		t.Fatal("invalid GIF rate")
+	}
+	o.GIFFPS, o.VideoFormat = 10, "../gif"
+	if o.valid() {
+		t.Fatal("invalid recording format")
 	}
 }
 

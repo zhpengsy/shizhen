@@ -105,7 +105,7 @@ func (s *Studio) pick(j *job, img image.Image, initialHeight int) (selection, er
 		s.frozen = nil
 		s.mu.Unlock()
 	}()
-	state := ToolState{Stage: "select", Kind: j.kind, Picker: id, Width: size.X, Height: size.Y,
+	state := ToolState{Stage: "select", Kind: j.kind, GIF: j.isGIF(), Picker: id, Width: size.X, Height: size.Y,
 		Existing: existing, Copy: j.config.Options.Copy, Long: long,
 		Full:       long || existing || (j.kind == "shot" && j.config.Options.ShotArea == "full"),
 		ScrollPick: j.allowScroll && j.config.Options.ShotArea == "scroll"}
@@ -196,7 +196,7 @@ func (s *Studio) countdown(j *job, seconds int) error {
 	}
 	s.mini(j)
 	for n := seconds; n > 0; n-- {
-		_ = toolsChanged.Emit(s.tools, ToolState{Stage: "countdown", Seconds: n, Kind: j.kind})
+		_ = toolsChanged.Emit(s.tools, ToolState{Stage: "countdown", Seconds: n, Kind: j.kind, GIF: j.isGIF()})
 		if n == seconds {
 			s.tools.Show()
 			s.tools.Focus()
@@ -331,27 +331,43 @@ func saveScreenshot(folder string, img image.Image, o Options, existing bool) (R
 	return result, nil
 }
 
-func (s *Studio) video(j *job, border *recordingBorder) (Result, error) {
+func (j *job) isGIF() bool {
+	return j.kind == "video" && j.config.Options.VideoFormat == "gif"
+}
+
+func (j *job) recordingOptions() capture.Options {
 	o := j.config.Options
-	f, err := os.CreateTemp(j.config.Folder, ".shizhen-*.mp4")
+	opts := capture.Options{Rect: j.videoRect, Format: "mp4", FPS: o.FPS, Audio: o.Audio, Cursor: o.VideoCursor}
+	if j.isGIF() {
+		opts.Format, opts.FPS, opts.Audio = "gif", o.GIFFPS, "off"
+		if opts.FPS == 0 {
+			opts.FPS = 10
+		}
+	}
+	return opts
+}
+
+func (s *Studio) video(j *job, border *recordingBorder) (Result, error) {
+	opts := j.recordingOptions()
+	f, err := os.CreateTemp(j.config.Folder, ".shizhen-*."+opts.Format)
 	if err != nil {
-		return Result{}, fmt.Errorf("无法创建视频文件，请检查保存位置 (%w)", err)
+		return Result{}, fmt.Errorf("无法创建录制文件，请检查保存位置 (%w)", err)
 	}
 	path := f.Name()
 	if err = f.Close(); err != nil {
 		os.Remove(path)
 		return Result{}, err
 	}
-	if o.VideoDelay == 0 {
+	if j.config.Options.VideoDelay == 0 {
 		s.mini(j)
 	}
-	_ = toolsChanged.Emit(s.tools, ToolState{Stage: "starting", Kind: "video"})
+	_ = toolsChanged.Emit(s.tools, ToolState{Stage: "starting", Kind: "video", GIF: j.isGIF()})
 	s.tools.ShowInactive()
 	if err = wait(j.ctx, 135*time.Millisecond); err != nil {
 		os.Remove(path)
 		return Result{}, err
 	}
-	opts := capture.Options{Rect: j.videoRect, Path: path, FPS: o.FPS, Audio: o.Audio, Cursor: o.VideoCursor}
+	opts.Path = path
 	warning, err := capture.Record(j.ctx, opts, j.toggle, func(p capture.Progress) {
 		first := !j.recording.Swap(true)
 		changed := j.paused.Swap(p.Paused) != p.Paused
@@ -361,19 +377,22 @@ func (s *Studio) video(j *job, border *recordingBorder) (Result, error) {
 		if p.Paused != border.paused {
 			mygo.RunOnMain(func() { border.setPaused(p.Paused) })
 		}
-		_ = toolsChanged.Emit(s.tools, ToolState{Stage: "recording", Kind: "video", Seconds: int(p.Elapsed / time.Second),
+		_ = toolsChanged.Emit(s.tools, ToolState{Stage: "recording", Kind: "video", GIF: j.isGIF(), Seconds: int(p.Elapsed / time.Second),
 			Paused: p.Paused, StopKey: j.keys["video"], PauseKey: j.keys["pause"]})
 	})
 	if err != nil {
 		if st, e := os.Stat(path); e == nil && st.Size() > 4096 && !errors.Is(err, context.Canceled) {
-			return Result{}, fmt.Errorf("%w。未完成的视频保留在 %s", err, path)
+			return Result{}, fmt.Errorf("%w。未完成的录制文件保留在 %s", err, path)
 		}
 		os.Remove(path)
 		return Result{}, err
 	}
-	name, err := publish(path, "mp4")
+	name, err := publish(path, opts.Format)
 	if err != nil {
-		return Result{}, fmt.Errorf("重命名失败，视频已保存在 %s (%w)", path, err)
+		return Result{}, fmt.Errorf("重命名失败，录制文件已保存在 %s (%w)", path, err)
+	}
+	if j.isGIF() {
+		return Result{Name: name, Message: "GIF 动图已保存", Warning: warning}, nil
 	}
 	return Result{Name: name, Message: "录屏已保存", Warning: warning}, nil
 }

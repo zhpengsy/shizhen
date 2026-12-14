@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	_ "image/gif" // image.Decode reads the first frame for the library.
 	"image/jpeg"
 	"image/png"
 	"io"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"golang.org/x/image/draw"
 	"golang.org/x/sys/windows"
 )
 
@@ -28,6 +30,8 @@ type Options struct {
 	ShotDelay   int    `json:"shotDelay"`
 	VideoDelay  int    `json:"videoDelay"`
 	Format      string `json:"format"`
+	VideoFormat string `json:"videoFormat"`
+	GIFFPS      int    `json:"gifFPS"`
 	Copy        bool   `json:"copy"`
 	ShotCursor  bool   `json:"shotCursor"`
 	VideoCursor bool   `json:"videoCursor"`
@@ -46,7 +50,9 @@ func (o Options) valid() bool {
 	delay := func(n int) bool { return n == 0 || n == 3 || n == 5 || n == 10 }
 	return (area(o.ShotArea) || o.ShotArea == "scroll") && area(o.VideoArea) && delay(o.ShotDelay) && delay(o.VideoDelay) &&
 		(o.Format == "png" || o.Format == "jpg") && (o.Audio == "off" || o.Audio == "system" || o.Audio == "mic") &&
-		(o.FPS == 15 || o.FPS == 24 || o.FPS == 30)
+		(o.FPS == 15 || o.FPS == 24 || o.FPS == 30) &&
+		(o.VideoFormat == "" || o.VideoFormat == "mp4" || o.VideoFormat == "gif") &&
+		(o.GIFFPS == 0 || o.GIFFPS == 5 || o.GIFFPS == 10 || o.GIFFPS == 15)
 }
 
 func loadConfig() (config, string, error) {
@@ -60,7 +66,7 @@ func loadConfig() (config, string, error) {
 	}
 	c := config{Folder: filepath.Join(pics, appName), Options: Options{
 		ShotArea: "region", VideoArea: "region", VideoDelay: 3, Format: "png", Copy: true, VideoCursor: true, Audio: "off", FPS: 30,
-		CloseToTray: true,
+		CloseToTray: true, VideoFormat: "mp4", GIFFPS: 10,
 	}}
 	path := filepath.Join(home, "settings.json")
 	if data, err := os.ReadFile(path); err == nil {
@@ -147,7 +153,12 @@ func (s *Studio) OpenFolder() error {
 }
 
 // Only files produced by this app in the current folder can be previewed.
-var captureFile = regexp.MustCompile(`^拾帧_[0-9]{8}_[0-9]{6}_[0-9]{3}(_[0-9]+)?\.(png|jpg|mp4)$`)
+var captureFile = regexp.MustCompile(`^拾帧_[0-9]{8}_[0-9]{6}_[0-9]{3}(_[0-9]+)?\.(png|jpg|mp4|gif)$`)
+
+func isScreenshot(name string) bool {
+	ext := filepath.Ext(name)
+	return ext == ".png" || ext == ".jpg"
+}
 
 type Item struct {
 	Name    string `json:"name"`
@@ -216,9 +227,13 @@ func (s *Studio) readImage(name string) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	if filepath.Ext(path) == ".mp4" {
+	if !isScreenshot(path) {
 		return nil, errors.New("请选择一张截图")
 	}
+	return readFirstFrame(path)
+}
+
+func readFirstFrame(path string) (image.Image, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -269,6 +284,27 @@ func (s *Studio) serve(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.NotFound(w, r)
 		return
+	}
+	if filepath.Ext(path) == ".gif" {
+		if r.URL.Query().Get("poster") == "1" {
+			// The library may show 40 files at once. Decode just the first
+			// frame here and play the animation only in the viewer.
+			img, err := readFirstFrame(path)
+			if err != nil {
+				http.Error(w, "无效的动图", http.StatusBadRequest)
+				return
+			}
+			size := img.Bounds().Size()
+			if longest := max(size.X, size.Y); longest > 480 {
+				thumb := image.NewRGBA(image.Rect(0, 0, max(1, size.X*480/longest), max(1, size.Y*480/longest)))
+				draw.ApproxBiLinear.Scale(thumb, thumb.Bounds(), img, img.Bounds(), draw.Src, nil)
+				img = thumb
+			}
+			w.Header().Set("Content-Type", "image/png")
+			_ = encodeImage(w, img, "png")
+			return
+		}
+		w.Header().Set("Content-Type", "image/gif")
 	}
 	http.ServeFile(w, r, path)
 }

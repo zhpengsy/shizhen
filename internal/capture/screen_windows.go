@@ -1,4 +1,4 @@
-// Package capture reads physical desktop pixels and records them using Windows Media Foundation.
+// Package capture reads physical desktop pixels and records MP4 or animated GIF.
 package capture
 
 import (

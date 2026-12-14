@@ -7,7 +7,6 @@ import (
 	"errors"
 	"image"
 	"io/fs"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,6 +36,7 @@ type Result struct {
 type ToolState struct {
 	Stage      string         `json:"stage"`
 	Kind       string         `json:"kind"`
+	GIF        bool           `json:"gif,omitempty"`
 	Seconds    int            `json:"seconds"`
 	Width      int            `json:"width"`
 	Height     int            `json:"height"`
@@ -279,7 +279,7 @@ func (s *Studio) Start(kind string) error {
 }
 
 func (s *Studio) Edit(name string) error {
-	if !captureFile.MatchString(name) || filepath.Ext(name) == ".mp4" {
+	if !captureFile.MatchString(name) || !isScreenshot(name) {
 		return errors.New("请选择一张截图")
 	}
 	return s.start("shot", name)

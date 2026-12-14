@@ -115,6 +115,7 @@ button svg {width:19px;height:19px}
 #bar.paused b,#bar.count b {background:#ffbd57}
 #status {font-weight:550;font-variant-numeric:tabular-nums;flex:1;font-size:17px;letter-spacing:.4px}
 #bar.count #status {font-size:14px}
+#bar.gif #status {font-size:14px;letter-spacing:0;white-space:nowrap}
 #pause {background:#ffffff12}
 #pause:hover {background:#ffffff34}
 #stop {background:#ed4157}

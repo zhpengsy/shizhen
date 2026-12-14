@@ -92,6 +92,19 @@ func TestWebViewShortcuts(t *testing.T) {
 		if (state.options.shotArea!=="scroll" || $("#start strong").textContent!=="选择长截图区域") return "scroll option";
 		$("#video").click();
 		if (!$('[data-area="scroll"]').hidden) return "scroll option shown in video";
+		if (!$("#audio").offsetHeight || $("#gifFPS").offsetHeight || $("#fps").value!=="24") return "MP4 defaults";
+		setOption("audio","mic");
+		$('[data-video-format="gif"]').click();
+		if ($("#audio").offsetHeight || $("#fps").offsetHeight || !$("#gifFPS").offsetHeight ||
+			$("#gifFPSValue").textContent!=="10 FPS") return "GIF controls";
+		$("#gifFPS").value="15";
+		$("#gifFPS").dispatchEvent(new Event("change"));
+		await saving;
+		await refresh();
+		if (state.options.videoFormat!=="gif" || state.options.gifFPS!==15) return "GIF settings lost";
+		$('[data-video-format="mp4"]').click();
+		await saving;
+		if ($("#audio").value!=="mic" || $("#fps").value!=="24" || !$("#audio").offsetHeight) return "MP4 options lost";
 		$("#shot").click();
 		$('[data-area="region"]').click();
 		await saving;
@@ -115,6 +128,19 @@ func TestWebViewShortcuts(t *testing.T) {
 	if mygo.GlobalShortcut.IsRegistered("Ctrl+Alt+Shift+F21") || !mygo.GlobalShortcut.IsRegistered("Ctrl+Alt+Shift+F23") {
 		t.Fatal("native key was not replaced")
 	}
+	saveTestGIF(t, dir)
+	check(`
+		await recent();
+		const thumb=$("#recent .tile img");
+		if (!thumb || !thumb.src.endsWith(".gif?poster=1")) return "missing GIF poster";
+		await thumb.decode();
+		view(items[0]);
+		const gif=$("#preview img");
+		if (!gif || !gif.src.endsWith(".gif") || !$("#editFile").hidden || !$("#copyFile").hidden) return "GIF preview actions";
+		await gif.decode();
+		$("#viewer").close();
+		return gif.naturalWidth===120 && gif.naturalHeight===80 ? "ok" : "GIF preview size";
+	`)
 	check(`
 		await $('[data-key="pause"]').onclick();
 		$("#keyDefault").click();
@@ -731,6 +757,8 @@ func TestWebViewEditorAndPicker(t *testing.T) {
         if (!bar.classList.contains("paused") || $("#status").textContent!=="00:01:30" || !picker.hidden) return "paused";
         update({stage:"recording",kind:"video",seconds:91,paused:false});
         if (bar.classList.contains("paused") || $("#status").textContent!=="00:01:31") return "resume";
+        update({stage:"recording",kind:"video",gif:true,seconds:92,paused:false});
+        if (!$("#status").textContent.includes("GIF") || $("#pause").hidden || $("#stop").disabled) return "GIF controls";
         update({stage:"hidden"});
         return bar.hidden && picker.hidden ? "ok" : "cleanup";
     `)

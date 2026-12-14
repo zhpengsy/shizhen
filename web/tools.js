@@ -327,8 +327,8 @@ function beginSelection(next) {
   $("#confirm").classList.toggle("record",isVideo());
   $("#confirm").disabled=false;
   $("#confirm i").innerHTML=icon(isVideo() ? "video" : next.scrollPick ? "longShot" : "check");
-  $("#confirm span").textContent=isVideo() ? "开始录制" : next.scrollPick ? "开始长截图" : next.existing ? "保存副本" : "";
-  const confirmLabel=isVideo() ? "确认范围并开始录制" : next.scrollPick ? "确认滚动区域" :
+  $("#confirm span").textContent=isVideo() ? (next.gif ? "录制 GIF" : "开始录制") : next.scrollPick ? "开始长截图" : next.existing ? "保存副本" : "";
+  const confirmLabel=isVideo() ? (next.gif ? "确认范围并录制 GIF" : "确认范围并开始录制") : next.scrollPick ? "确认滚动区域" :
     next.existing ? (next.copy ? "保存副本并复制" : "保存副本") : (next.copy ? "完成，保存并复制" : "完成并保存");
   $("#confirm").title=confirmLabel+" (Enter)";
   $("#confirm").setAttribute("aria-label",confirmLabel);
@@ -833,6 +833,7 @@ function update(next) {
   const record=next.stage==="recording";
   bar.classList.toggle("paused",paused);
   bar.classList.toggle("count",!record);
+  bar.classList.toggle("gif",!!next.gif);
   $("#pause").hidden=!record;
   $("#stop").disabled=false;
   $("#stop").innerHTML=icon(record ? "stop" : "close");
@@ -845,10 +846,10 @@ function update(next) {
     $("#pause").title=pause;
     $("#pause").setAttribute("aria-label",pause);
     const s=next.seconds;
-    $("#status").textContent=[Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,"0")).join(":");
+    $("#status").textContent=(next.gif?"GIF  ":"")+[Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,"0")).join(":");
   } else {
-    $("#status").textContent=next.stage==="starting" ? "正在准备录屏…" :
-      next.seconds+(next.kind==="shot" ? " 秒后截图":" 秒后开始录屏");
+    $("#status").textContent=next.stage==="starting" ? (next.gif ? "正在准备 GIF…" : "正在准备录屏…") :
+      next.seconds+(next.kind==="shot" ? " 秒后截图" : next.gif ? " 秒后录制 GIF" : " 秒后开始录屏");
   }
 }
 function stop() {

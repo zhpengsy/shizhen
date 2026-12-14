@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"os"
 	"runtime"
 	"time"
 
@@ -16,6 +17,7 @@ const ticksPerSecond = 10_000_000 // Media Foundation time is in units of 100 ns
 type Options struct {
 	Rect   image.Rectangle
 	Path   string
+	Format string
 	FPS    int
 	Audio  string
 	Cursor bool
@@ -36,16 +38,14 @@ func VideoRect(r image.Rectangle) (image.Rectangle, error) {
 	return r, nil
 }
 
-// Record runs until cancellation, then drains the audio and finalizes the MP4.
+// Record runs until cancellation and then finalizes the selected format.
 // A non-empty warning together with a nil error indicates a playable partial file.
 func Record(ctx context.Context, opts Options, toggle <-chan struct{}, notify func(Progress)) (warning string, err error) {
 	r, err := VideoRect(opts.Rect)
 	if err != nil {
 		return "", err
 	}
-	if opts.FPS != 15 && opts.FPS != 24 && opts.FPS != 30 {
-		return "", errors.New("帧率需为 15、24 或 30")
-	}
+	opts.Rect = r
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	surface, err := newSurface(r)
@@ -53,35 +53,74 @@ func Record(ctx context.Context, opts Options, toggle <-chan struct{}, notify fu
 		return "", err
 	}
 	defer surface.close()
-	if err = startupMF(); err != nil {
-		return "", err
-	}
-	defer shutdownMF()
-	sink := mfSink{spec: videoSpec{path: opts.Path, w: r.Dx(), h: r.Dy(), fps: opts.FPS, sound: opts.Audio != "off"}}
-	defer free(&sink.writer)
-	if err = sink.open(true); err != nil {
-		free(&sink.writer)
-		if err = sink.open(false); err != nil {
-			return "", err
-		}
-	}
+	return recordFrames(ctx, opts, toggle, notify, func() ([]byte, error) {
+		return surface.pixels, surface.grab(opts.Cursor)
+	})
+}
+
+// Both encoders share the pause clock and capture cadence. GIF never opens
+// Media Foundation or an audio device, even if MP4 has sound enabled.
+func recordFrames(ctx context.Context, opts Options, toggle <-chan struct{}, notify func(Progress), grab func() ([]byte, error)) (warning string, err error) {
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	audio, err := openAudio(opts.Audio)
+	var sink mfSink
+	var animation *gifSink
+	var audio *audiocapture.Recorder
+	frame := sink.frame
+	switch opts.Format {
+	case "gif":
+		if opts.FPS != 5 && opts.FPS != 10 && opts.FPS != 15 {
+			return "", errors.New("GIF 帧率需为 5、10 或 15")
+		}
+		file, e := os.Create(opts.Path)
+		if e != nil {
+			return "", e
+		}
+		defer func() {
+			if e := file.Close(); err == nil {
+				err = e
+			}
+		}()
+		animation = newGIFSink(file, opts.Rect.Size())
+		frame = animation.frame
+	case "", "mp4":
+		if opts.FPS != 15 && opts.FPS != 24 && opts.FPS != 30 {
+			return "", errors.New("MP4 帧率需为 15、24 或 30")
+		}
+		if err = startupMF(); err != nil {
+			return "", err
+		}
+		defer shutdownMF()
+		sink.spec = videoSpec{path: opts.Path, w: opts.Rect.Dx(), h: opts.Rect.Dy(), fps: opts.FPS, sound: opts.Audio != "off"}
+		defer free(&sink.writer)
+		if err = sink.open(true); err != nil {
+			free(&sink.writer)
+			if err = sink.open(false); err != nil {
+				return "", err
+			}
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		audio, err = openAudio(opts.Audio)
+		if err != nil {
+			return "", err
+		}
+		if audio != nil {
+			defer audio.Close()
+		}
+	default:
+		return "", errors.New("不支持的录制格式")
+	}
+	pixels, err := grab()
 	if err != nil {
-		return "", err
-	}
-	if audio != nil {
-		defer audio.Close()
-	}
-	if err = surface.grab(opts.Cursor); err != nil {
 		return "", err
 	}
 	begin := time.Now()
 	period := time.Second / time.Duration(opts.FPS)
 	frameTicks := int64(period / 100)
-	if err = sink.frame(surface.pixels, 0, frameTicks); err != nil {
+	if err = frame(pixels, 0, frameTicks); err != nil {
 		return "", err
 	}
 
@@ -119,7 +158,7 @@ loop:
 			if !pausedAt.IsZero() {
 				continue
 			}
-			if err = surface.grab(opts.Cursor); err != nil {
+			if pixels, err = grab(); err != nil {
 				break loop
 			}
 			elapsed = time.Since(begin)
@@ -129,7 +168,7 @@ loop:
 			if stamp-lastTick < frameTicks/2 {
 				continue
 			}
-			if err = sink.frame(surface.pixels, stamp, frameTicks); err != nil {
+			if err = frame(pixels, stamp, frameTicks); err != nil {
 				break loop
 			}
 			lastTick = stamp
@@ -155,6 +194,12 @@ loop:
 	}
 	if err != nil {
 		warning = "录制提前结束，已保留可用部分。" + err.Error()
+	}
+	if animation != nil {
+		if pausedAt.IsZero() {
+			elapsed = time.Since(begin)
+		}
+		return warning, animation.finish(int64(elapsed / 100))
 	}
 	return warning, sink.finish()
 }

@@ -70,6 +70,9 @@ main {width:min(100%,1060px);padding:0 var(--space);margin:0 auto}
 .rec-dot:before {content:"";display:inline-block;width:8px;height:8px;background:#ff465e;border-radius:50%;margin-right:6px}
 .setting,.value,.lib-head,.dialog-head,.path,.actions,.form-rows>* {display:flex;align-items:center}
 .dashboard {gap:clamp(12px,3.3vh,24px)}
+.dashboard.mp4 {gap:clamp(8px,calc(100vh - 544px),16px)}
+.dashboard.mp4 .setting {min-height:36px}
+[data-video-format] {min-width:63px}
 .rows {display:flex;flex-direction:column;flex:1;min-height:0}
 .setting {
   flex:1;min-height:38px;gap:12px;position:relative;color:#334057;

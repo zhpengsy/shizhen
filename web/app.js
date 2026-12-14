@@ -35,17 +35,23 @@ function keyboard(key) {
 function render() {
   const video = mode === "video";
   const o = state.options;
+  const gif = video && o.videoFormat === "gif";
   $("#shot").setAttribute("aria-pressed", !video);
   $("#video").setAttribute("aria-pressed", video);
   $$(".shot-only").forEach(el => el.hidden = video);
   $$(".video-only").forEach(el => el.hidden = !video);
+  $$(".mp4-only").forEach(el => el.hidden = !video || gif);
+  $$(".gif-only").forEach(el => el.hidden = !gif);
+  $(".dashboard").classList.toggle("mp4", video && !gif);
+  $$("[data-video-format]").forEach(button => button.setAttribute("aria-pressed", o.videoFormat === button.dataset.videoFormat));
   $("#scene").classList.toggle("is-full", o[mode + "Area"] === "full");
   $(".rec-dot").hidden = !video;
+  $(".rec-dot").textContent = gif ? "GIF · 无声" : "REC";
   $("#areaLabel").textContent = video ? "录屏范围" : "截图范围";
   const area = o[mode + "Area"];
   $$("[data-area]").forEach(button => button.setAttribute("aria-pressed", area === button.dataset.area));
   $("#delayLabel").textContent = video ? "录制倒计时" : "延时截图";
-  for (const id of ["format", "delay", "audio", "fps"]) {
+  for (const id of ["format", "delay", "audio", "fps", "gifFPS"]) {
     const select = $("#" + id);
     select.value = o[optionName(id)];
     $("#" + id + "Value").textContent = select.selectedOptions[0]?.textContent || "";
@@ -60,7 +66,7 @@ function render() {
   $("#close").title = close;
   $("#close").setAttribute("aria-label", close);
   $("#start i").innerHTML = icon(video ? "video" : area==="scroll" ? "longShot" : "camera");
-  $("#start strong").textContent = video ? (area === "region" ? "选择录制区域" : "开始全屏录制") :
+  $("#start strong").textContent = video ? (area === "region" ? "选择录制区域" : gif ? "录制全屏 GIF" : "开始全屏录制") :
     area==="scroll" ? "选择长截图区域" : "开始截图";
   $("#start kbd").hidden = !state.keys[mode];
   $("#start kbd").textContent = $("#start kbd").title = keyboard(state.keys[mode]);
@@ -73,6 +79,8 @@ function optionName(id) {
 
 async function refresh() {
   state = await call("State");
+  state.options.videoFormat ||= "mp4";
+  state.options.gifFPS ||= 10;
   render();
 }
 
@@ -119,7 +127,8 @@ function mediaElement(item, preview = false) {
     el.alt = item.name;
     el.loading = preview ? "eager" : "lazy";
   }
-  el.src = mediaURL(item.name) + (!preview && isVideo ? "#t=0.001" : "");
+  const poster = isVideo ? "#t=0.001" : item.name.endsWith(".gif") ? "?poster=1" : "";
+  el.src = mediaURL(item.name) + (preview ? "" : poster);
   el.onerror = () => {
     if (preview) el.replaceWith(document.createTextNode("预览失败，请点击“打开”使用系统应用查看"));
     else el.remove();
@@ -152,14 +161,14 @@ async function recent() {
 function view(item) {
   current = item;
   $("#viewer h2").textContent = item.name;
-  $("#editFile").hidden = $("#copyFile").hidden = item.name.endsWith(".mp4");
+  $("#editFile").hidden = $("#copyFile").hidden = !/\.(png|jpg)$/.test(item.name);
   const media = mediaElement(item, true);
   $("#preview").classList.remove("tall");
   $("#preview").replaceChildren(media);
   const details = () => {
     const w = media.videoWidth || media.naturalWidth;
     const h = media.videoHeight || media.naturalHeight;
-    if (media.parentElement && media.tagName==="IMG" && h>1.6*w) {
+    if (media.parentElement && media.tagName==="IMG" && !item.name.endsWith(".gif") && h>1.6*w) {
       $("#preview").classList.add("tall");
       $("#preview").scrollTop=0;
     }
@@ -183,6 +192,7 @@ $$("dialog").forEach(dialog => {
 click("#shot", () => { mode = "shot"; render(); });
 click("#video", () => { mode = "video"; render(); });
 $$("[data-area]").forEach(button => button.onclick = () => setOption(mode + "Area",button.dataset.area));
+$$("[data-video-format]").forEach(button => button.onclick = () => setOption("videoFormat",button.dataset.videoFormat));
 click("#scene", () => {
   const key = mode + "Area";
   setOption(key, state.options[key] === "region" ? "full" : "region");

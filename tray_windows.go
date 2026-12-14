@@ -41,7 +41,7 @@ func trayItem(id, label, key string, fn func()) *mygo.MenuItem {
 
 func (s *Studio) trayMenu() *mygo.Menu {
 	s.mu.Lock()
-	j, keys, quitting := s.job, s.keys, s.quitting
+	j, keys, quitting, format := s.job, s.keys, s.quitting, s.cfg.Options.VideoFormat
 	s.mu.Unlock()
 	open := trayItem("open", "打开拾帧", "", func() { s.activate(false) })
 	items := []*mygo.MenuItem{open, mygo.Separator()}
@@ -50,10 +50,14 @@ func (s *Studio) trayMenu() *mygo.Menu {
 	case quitting || j != nil && j.ctx.Err() != nil:
 		return mygo.NewMenu([]*mygo.MenuItem{{Label: "正在结束，请稍候…", Disabled: true}})
 	case j == nil:
+		recordLabel := "开始录屏"
+		if format == "gif" {
+			recordLabel = "开始录制 GIF"
+		}
 		items = append(items,
 			trayItem("shot", "截图", keys["shot"], func() { s.shortcut("shot") }),
 			trayItem("scroll", "截长图", "", func() { s.shortcut("scroll") }),
-			trayItem("video", "开始录屏", keys["video"], func() { s.shortcut("video") }),
+			trayItem("video", recordLabel, keys["video"], func() { s.shortcut("video") }),
 			mygo.Separator(),
 			trayItem("folder", "打开保存目录", "", func() {
 				if err := s.OpenFolder(); err != nil {
@@ -190,7 +194,7 @@ func (s *Studio) SetOpenAtLogin(enabled bool) error {
 func (s *Studio) Quit() { mygo.App.Quit() }
 
 // Only a real quit closes both WebViews. Defer it until the encoder has
-// finalized the MP4 and the recording border has been removed.
+// finalized the recording and the recording border has been removed.
 func (s *Studio) beforeQuit(e *mygo.QuitEvent) {
 	s.mu.Lock()
 	s.quitting = true

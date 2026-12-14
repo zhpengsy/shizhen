@@ -22,6 +22,10 @@ func TestTrayActions(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
+	s.cfg.Options.VideoFormat = "gif"
+	if item := s.trayMenu().ItemByID("video"); item.Label != "开始录制 GIF" || item.Accelerator != "F4" {
+		t.Fatal("GIF tray action")
+	}
 	j := &job{ctx: ctx, stop: stop, kind: "video", toggle: make(chan struct{}, 1)}
 	s.job = j
 	menu = s.trayMenu()
