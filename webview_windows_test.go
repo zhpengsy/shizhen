@@ -356,14 +356,25 @@ func TestWebViewEditorAndPicker(t *testing.T) {
 		if (!longRange.hidden || toScreen(area).h>innerHeight) return "fit failed";
 		$("#toggleFit").click();
 		if(viewport.y!==y-2000) return "position not restored";
+		changeTool("pen");
+		const mouse={target:picker,clientX:viewport.x+95*viewport.sx,clientY:viewport.y+2180*viewport.sy};
+		picker.onpointermove(mouse);
+		const tip=toolCursor.getBoundingClientRect();
+		if (!tip.width || Math.abs(tip.left+tip.width/2-mouse.clientX)>.1 ||
+			Math.abs(tip.top+tip.height/2-mouse.clientY)>.1) return "offset tip after scrolling";
 		changeTool("box");
 		const a=createMark({x:40,y:2120});
 		extendMark(a,{x:190,y:2340},false);
 		ink.commit([a]);
+		changeTool("pen");
+		if (toolCursor.hidden) return "lost hovering tip on tool switch";
 		await submit("save");
 	`)
 	if long.rect != source.Bounds() || long.ink == nil || long.flatten(source).At(40, 2120) != (color.RGBA{255, 56, 76, 255}) {
 		t.Fatal("long image export changed size or mark location")
+	}
+	if _, _, _, alpha := long.ink.At(95, 2180).RGBA(); alpha != 0 {
+		t.Fatal("hovering pen tip included in exported annotations")
 	}
 	// Check the real Windows desktop geometry without reading its pixels.
 	layout, err := desktopLayout(true)
@@ -599,11 +610,13 @@ func TestWebViewEditorAndPicker(t *testing.T) {
 			const e=pos(state.cursor.x,state.cursor.y);
 			picker.onpointerdown(e);
 			picker.onpointerup(e);
+		`+checkToolCursors+`
 			delete picker.setPointerCapture;
 			await submit("save");
+			if (!toolCursor.hidden || picker.style.cursor) return "cursor left after submit";
 		`)
-		if shot.rect != r {
-			t.Fatalf("unexpected snap %v, want %v", shot.rect, r)
+		if shot.rect != r || shot.ink != nil {
+			t.Fatalf("unexpected snap %v, want %v without cursor ink", shot.rect, r)
 		}
 		// Keep the toolbar and dimension label shadows out of the samples.
 		check(`toolbar.hidden=caption.hidden=true; return "ok"`)
@@ -703,3 +716,69 @@ func TestWebViewEditorAndPicker(t *testing.T) {
         return bar.hidden && picker.hidden ? "ok" : "cleanup";
     `)
 }
+
+// Check each tip against real canvas pixels at the current monitor scale.
+// Cancel the strokes so the caller can test export with only a hovering tip.
+const checkToolCursors = `
+	const cx=area.x+Math.floor(area.w/2),cy=area.y+Math.floor(area.h/2);
+	const mouse=pos(cx,cy);
+	mouse.target=document.elementFromPoint(mouse.clientX,mouse.clientY);
+	picker.onpointermove(mouse);
+	for (const kind of ["pen","highlighter","mosaic"]) {
+		changeTool(kind);
+		if (kind==="mosaic") $('[data-mask="brush"]').click();
+		for (const n of [0,1,2]) {
+			$('[data-weight="'+n+'"]').click();
+			const tip=toolCursor.getBoundingClientRect();
+			if (!tip.width || getComputedStyle(picker).cursor!=="none" ||
+				Math.abs(tip.left+tip.width/2-mouse.clientX)>.1 || Math.abs(tip.top+tip.height/2-mouse.clientY)>.1)
+				return "misplaced "+kind+" tip "+n;
+			picker.onpointerdown(mouse);
+			const end=pos(cx+40,cy);
+			picker.onpointermove(end);
+			const moved=toolCursor.getBoundingClientRect();
+			if (Math.abs(moved.left+moved.width/2-end.clientX)>.1 || moved.width!==tip.width) return "tip while drawing";
+			const line=gesture.mark.line;
+			const radius=Math.ceil(line/2)+3;
+			const column=ink.ctx.getImageData(cx,cy-radius,1,2*radius).data;
+			// Sum partial coverage at antialiased edges relative to the stroke center.
+			const alpha=column[4*radius+3];
+			if (!alpha) return "missing "+kind+" stroke";
+			let painted=0;
+			for (let i=3;i<column.length;i+=4) painted+=column[i]/alpha;
+			if (Math.abs(tip.width-line*viewport.sx)>.1 || Math.abs(tip.height-line*viewport.sy)>.1 ||
+				Math.abs(tip.height/viewport.sy-painted)>1.1)
+				return kind+" tip "+n+" vs stroke: "+tip.height/viewport.sy+" vs "+painted;
+			picker.onpointercancel();
+			if (!toolCursor.hidden || picker.style.cursor) return "tip after cancel";
+			picker.onpointermove(mouse);
+		}
+	}
+	$('[data-mask="area"]').click();
+	if (!toolCursor.hidden || getComputedStyle(picker).cursor!=="crosshair") return "round tip on rectangle";
+	picker.onpointerdown(mouse);
+	const corner=pos(cx-70,cy-50);
+	picker.onpointermove(corner);
+	const rect=toolCursor.getBoundingClientRect();
+	if (getComputedStyle(toolCursor).outlineStyle!=="dashed" || Math.abs(rect.left-corner.clientX)>.1 ||
+		Math.abs(rect.top-corner.clientY)>.1 || Math.abs(rect.right-mouse.clientX)>.1 ||
+		Math.abs(rect.bottom-mouse.clientY)>.1) return "rectangle mosaic bounds";
+	picker.onpointercancel();
+	$('[data-weight="1"]').click();
+	picker.onpointermove(mouse);
+	changeTool("text");
+	if (getComputedStyle(picker).cursor!=="text") return "text cursor";
+	changeTool("number");
+	if (toolCursor.hidden || toolCursor.textContent!=="1") return "number cursor";
+	picker.onpointerdown(mouse);
+	if (!toolCursor.hidden) return "next number covers stamp";
+	historyStep(false);
+	changeTool("pen");
+	for (const p of [pos(area.x-5,cy),{...mouse,target:toolbar},{...mouse,pointerType:"touch"}]) {
+		picker.onpointermove(mouse);
+		picker.onpointermove(p);
+		if (!toolCursor.hidden || picker.style.cursor) return "tip outside drawing surface";
+	}
+	picker.onpointermove(mouse);
+	if (toolCursor.hidden) return "missing preview before export";
+`

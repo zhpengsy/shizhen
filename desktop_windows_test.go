@@ -29,9 +29,18 @@ func TestWebViewWindowScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Probe the foreground window independently, without relying on EnumWindows.
-	hwnd := windows.GetForegroundWindow()
-	foreground := func() PickerRect {
+	// The foreground can be a system surface that EnumWindows never returns.
+	// Collect raw handles separately from windowTargets, then probe the
+	// reference rectangle outside the native callback.
+	var handles []windows.HWND
+	probe := windows.NewCallback(func(h, _ uintptr) uintptr {
+		handles = append(handles, windows.HWND(h))
+		return 1
+	})
+	if err := windows.EnumWindows(probe, nil); err != nil {
+		t.Fatal(err)
+	}
+	rectFor := func(hwnd windows.HWND) PickerRect {
 		scan := windowScan{layout: layout, self: windows.GetCurrentProcessId()}
 		collectWindow(uintptr(hwnd), &scan)
 		if len(scan.rects) == 0 {
@@ -39,18 +48,31 @@ func TestWebViewWindowScan(t *testing.T) {
 		}
 		return scan.rects[0]
 	}
-	want := foreground()
+	hwnd := windows.GetForegroundWindow()
+	var want PickerRect
+	if slices.Contains(handles, hwnd) {
+		want = rectFor(hwnd)
+	}
 	if want.W == 0 {
-		t.Skip("no capturable foreground window")
+		t.Log("foreground unavailable, checking the first capturable desktop window")
+		for _, h := range handles {
+			if r := rectFor(h); r.W != 0 {
+				hwnd, want = h, r
+				break
+			}
+		}
+	}
+	if want.W == 0 {
+		t.Skip("no capturable desktop window")
 	}
 	result := make(chan []PickerRect)
 	for depth := range 40 {
 		go func() { result <- scanAtDepth(layout, depth) }()
 		if !slices.Contains(<-result, want) {
-			if foreground() != want {
-				t.Skip("foreground window moved during test")
+			if rectFor(hwnd) != want {
+				t.Skip("reference window moved during test")
 			}
-			t.Fatalf("lost foreground window during enumeration at stack depth %d", depth)
+			t.Fatalf("lost reference window during enumeration at stack depth %d", depth)
 		}
 	}
 }

@@ -4,6 +4,13 @@
 // controls use CSS pixels. Undo retains commands, not full-size bitmaps.
 const fontFamily = '"Segoe UI", "Microsoft YaHei UI", sans-serif';
 
+function numberLabel(a) {
+  return {
+    size:a.font*(a.value>99 ? .62 : .9),
+    color:["#ffffff","#ffce32","#51e7bc"].includes(a.color) ? "#172039" : "#ffffff"
+  };
+}
+
 function boundsOf(a) {
   if (a.kind === "text") return {x:a.x,y:a.y,w:a.tw,h:a.th};
   if (a.kind === "number") {
@@ -130,18 +137,20 @@ class Markup {
         for (const p of a.points) c.lineTo(p.x,p.y);
         c.stroke();
         break;
-      case "number":
+      case "number": {
+        const label=numberLabel(a);
         c.arc(a.x,a.y,a.font*.76,0,2*Math.PI);
         c.fill();
         c.strokeStyle="#ffffff";
         c.lineWidth=a.font*.085;
         c.stroke();
-        c.font="bold "+a.font*(a.value>99 ? .62 : .9)+"px Segoe UI";
-        c.fillStyle=["#ffffff","#ffce32","#51e7bc"].includes(a.color) ? "#172039" : "#ffffff";
+        c.font="bold "+label.size+"px Segoe UI";
+        c.fillStyle=label.color;
         c.textAlign="center";
         c.textBaseline="middle";
         c.fillText(String(a.value),a.x,a.y);
         break;
+      }
       case "text": {
         c.font="600 "+a.font+"px "+fontFamily;
         c.textBaseline="middle";

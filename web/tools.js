@@ -2,6 +2,8 @@
 
 const picker=$("#picker"), bar=$("#bar"), frame=$("#region"), frozen=$("#frozen");
 const hint=$("#hint");
+const toolCursor=$("#toolCursor");
+const roundTips=new Set(["pen","highlighter","mosaic","number"]);
 const toolbar=$("#toolbar"), palette=$("#palette"), writing=$("#writing"), caption=$("#caption");
 const shades=$$("#shade>div");
 const ink=new Markup($("#ink"),frozen);
@@ -17,6 +19,7 @@ const keys={v:"move",r:"box",o:"ellipse",a:"arrow",p:"pen",h:"highlighter",m:"mo
 const hints={box:"拖动画框",ellipse:"拖动画椭圆",arrow:"拖动画箭头",text:"点击输入文字",number:"点击添加序号",pen:"自由绘制",highlighter:"拖动高亮",mosaic:"遮挡隐私"};
 let state={}, viewport, cursorScreen, area, gesture, manualPosition, typing, noticeTimer;
 let hoverWindow=null,hoverPoint=null;
+let cursorPoint=null;
 let pendingPaint=0;
 let ready=false, submitting=false, tool="move", color=colors[0], weight=1, mask="area", selected=-1;
 
@@ -208,6 +211,7 @@ function paintArea() {
   const rect=area || hoverWindow;
   const visible=rect && rect.w>0 && rect.h>0;
   const chosen=!!(visible && area);
+  configureCursor();
   picker.classList.toggle("moving",chosen && tool==="move");
   hint.hidden=!!area || (!isVideo() && !state.existing);
   frame.classList.toggle("preview",!!visible && !area);
@@ -350,6 +354,7 @@ function beginSelection(next) {
 
 function closeSelection() {
   cancelPaint();
+  clearCursor();
   ready=false;
   gesture=typing=area=null;
   hoverWindow=hoverPoint=null;
@@ -374,6 +379,62 @@ function createMark(p,kind=tool) {
   return a;
 }
 
+// The cursor is a clipped overlay inside the selection, never part of the
+// exported canvas. Compute its size from the same mark as the drawing tool.
+function configureCursor() {
+  const kind=ready && area && !areaOnly() && !typing && !submitting ? tool : "";
+  const tip=kind==="mosaic" && mask==="area" ? "mask" : kind;
+  if (toolCursor.dataset.kind!==tip) {
+    toolCursor.dataset.kind=tip;
+    toolCursor.textContent="";
+  }
+  if (roundTips.has(tip)) {
+    const mark=createMark({x:0,y:0});
+    const diameter=mark.points ? mark.line : boundsOf(mark).w;
+    toolCursor.style.width=diameter*viewport.sx+"px";
+    toolCursor.style.height=diameter*viewport.sy+"px";
+    toolCursor.style.setProperty("--ink",mark.color);
+    if (tip==="number") {
+      const label=numberLabel(mark);
+      toolCursor.textContent=mark.value;
+      toolCursor.style.color=label.color;
+      toolCursor.style.setProperty("--number-size",label.size*viewport.sx+"px");
+    }
+  }
+  moveCursor();
+}
+
+function clearCursor() {
+  cursorPoint=null;
+  toolCursor.hidden=true;
+  picker.style.cursor="";
+}
+
+function moveCursor(e) {
+  if (e) {
+    cursorPoint=e.target===picker && e.pointerType!=="touch" ? {clientX:e.clientX,clientY:e.clientY} : null;
+  }
+  const drawing=gesture?.type==="draw";
+  const kind=toolCursor.dataset.kind;
+  const inside=ready && area && cursorPoint && !typing && !submitting && (!gesture || drawing) &&
+    hasPixel(toScreen(area),cursorPoint.clientX,cursorPoint.clientY);
+  const round=inside && roundTips.has(kind);
+  const box=drawing && kind==="mask";
+  const cursor=round ? "none" : inside && kind==="text" ? "text" : "";
+  if (picker.style.cursor!==cursor) picker.style.cursor=cursor;
+  const hidden=!round && !box;
+  if (toolCursor.hidden!==hidden) toolCursor.hidden=hidden;
+  if (hidden) return;
+  const p=box ? boundsOf(gesture.mark) : point(cursorPoint,true);
+  if (box) {
+    toolCursor.style.width=p.w*viewport.sx+"px";
+    toolCursor.style.height=p.h*viewport.sy+"px";
+  }
+  toolCursor.classList.toggle("drawing",drawing);
+  const x=(p.x-area.x)*viewport.sx,y=(p.y-area.y)*viewport.sy;
+  toolCursor.style.transform="translate3d("+x+"px,"+y+"px,0)"+(box ? "" : " translate(-50%,-50%)");
+}
+
 function fitWriting() {
   const a=typing.draft;
   const left=viewport.x+a.x*viewport.sx,top=viewport.y+a.y*viewport.sy;
@@ -389,6 +450,7 @@ function fitWriting() {
 }
 
 function beginText(p,index=-1) {
+  clearCursor();
   const draft=index<0 ? createMark(p,"text") : {...ink.entries[index]};
   if (index<0) {
     draft.x=Math.max(area.x,Math.min(draft.x,area.x+area.w-4*draft.font));
@@ -476,6 +538,7 @@ function updateDrag(e,immediate=false) {
 
 picker.onpointerdown=e=>{
   if (submitting || gesture || !e.isPrimary) return;
+  if (e.target!==picker) clearCursor();
   trackScreen(e);
   if (e.button===2) {stop();return;}
   if (!ready || e.button!==0 || e.target===writing || e.target.closest("#hint,#longView,#longRange")) return;
@@ -504,6 +567,8 @@ picker.onpointerdown=e=>{
     beginText(start);
     return;
   } else if (tool==="number") {
+    // Leave the new number visible until the pointer moves again.
+    clearCursor();
     ink.commit([...ink.entries,createMark(start)]);
     renderControls();
     return;
@@ -512,12 +577,16 @@ picker.onpointerdown=e=>{
   }
   picker.setPointerCapture(e.pointerId);
   updateDrag(e,true);
+  moveCursor(e);
 };
 
 picker.onpointermove=e=>{
   trackScreen(e);
   updateDrag(e);
+  moveCursor(e);
 };
+picker.onpointerleave=clearCursor;
+window.addEventListener("blur",clearCursor);
 picker.onpointerup=e=>{
   if (!gesture || gesture.id!==e.pointerId) return;
   // Commit the release coordinates even if the next animation frame is pending.
@@ -544,6 +613,7 @@ picker.onpointerup=e=>{
     }
   }
   renderControls();
+  moveCursor(e);
 };
 function cancelGesture() {
   if (!gesture) return;
@@ -552,7 +622,7 @@ function cancelGesture() {
   ink.draw();
   renderControls();
 }
-picker.onpointercancel=cancelGesture;
+picker.onpointercancel=()=>{clearCursor();cancelGesture();};
 picker.ondblclick=e=>{
   if (!area || e.target.closest("#toolbar,#hint,#longView,#longRange,textarea") || tool!=="move" || typing) return;
   if (selected>=0 && ink.entries[selected].kind==="text") beginText(point(e),selected);
@@ -597,6 +667,7 @@ async function submit(action) {
   }
   if (isVideo()) resizeArea();
   submitting=true;
+  clearCursor();
   $("#confirm").disabled=true;
   const id=state.picker;
   try {

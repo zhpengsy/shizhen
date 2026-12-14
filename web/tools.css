@@ -23,6 +23,27 @@ button svg {width:19px;height:19px}
 #region.preview {outline-offset:-2px;box-shadow:inset 0 0 0 3px #ffffff80}
 #region.preview b {display:none}
 #region.video {outline-color:#ff5360}
+#cursorClip {position:absolute;inset:0;overflow:hidden;pointer-events:none}
+#toolCursor {
+  position:absolute;left:0;top:0;will-change:transform;border-radius:50%;
+  box-shadow:0 0 0 1px #172136,0 0 0 2px #fff,0 1px 5px #0006;
+  --tick:linear-gradient(#172136,#172136);
+}
+#toolCursor[data-kind=pen] {background:var(--ink)}
+#toolCursor[data-kind=pen]::after {
+  content:"";position:absolute;inset:-7px;filter:drop-shadow(0 0 1px white);
+  background:var(--tick) center top/1px 3px,var(--tick) center bottom/1px 3px,
+             var(--tick) left center/3px 1px,var(--tick) right center/3px 1px;
+  background-repeat:no-repeat;
+}
+#toolCursor[data-kind=highlighter] {background:color-mix(in srgb,var(--ink) 41%,transparent)}
+#toolCursor[data-kind=highlighter].drawing {background:none}
+#toolCursor[data-kind=mosaic]::after,#toolCursor[data-kind=highlighter]::after {
+  content:"";position:absolute;inset:0;margin:auto;width:7px;height:7px;filter:drop-shadow(0 0 1px white);
+  background:var(--tick) center/1px 100% no-repeat,var(--tick) center/100% 1px no-repeat;
+}
+#toolCursor[data-kind=mask] {border-radius:0;outline:1px dashed white;box-shadow:0 0 0 1px #172136}
+#toolCursor[data-kind=number] {display:grid;place-items:center;background:var(--ink);color:white;font:bold var(--number-size) "Segoe UI";box-shadow:0 0 0 1px #fff,0 0 0 2px #172136;opacity:.8}
 #object {position:absolute;pointer-events:none;border:1px dashed #fff;outline:1px solid #206ce3}
 #region b {position:absolute;width:16px;height:16px;transform:translate(-50%,-50%);display:grid;place-items:center;pointer-events:auto}
 #region b::before {content:"";border:1.5px solid #2278f3;background:#fff;width:7px;height:7px;border-radius:2px;box-shadow:0 1px 3px #0a1b4566}
