@@ -35,27 +35,27 @@ type Result struct {
 }
 
 type ToolState struct {
-	Stage      string       `json:"stage"`
-	Kind       string       `json:"kind"`
-	Seconds    int          `json:"seconds"`
-	Width      int          `json:"width"`
-	Height     int          `json:"height"`
-	Screens    []PickerRect `json:"screens,omitempty"`
-	Windows    []PickerRect `json:"windows,omitempty"`
-	Cursor     *PickerPoint `json:"cursor,omitempty"`
-	Paused     bool         `json:"paused"`
-	StopKey    string       `json:"stopKey"`
-	PauseKey   string       `json:"pauseKey"`
-	Picker     int          `json:"picker"`
-	Full       bool         `json:"full"`
-	Existing   bool         `json:"existing"`
-	Copy       bool         `json:"copy"`
-	ScrollPick bool         `json:"scrollPick"`
-	Long       bool         `json:"long"`
-	Hint       string       `json:"hint"`
-	Warning    bool         `json:"warning"`
-	AutoScroll bool         `json:"autoScroll"`
-	ScrollFull bool         `json:"scrollFull"`
+	Stage      string         `json:"stage"`
+	Kind       string         `json:"kind"`
+	Seconds    int            `json:"seconds"`
+	Width      int            `json:"width"`
+	Height     int            `json:"height"`
+	Screens    []PickerScreen `json:"screens,omitempty"`
+	Windows    []PickerRect   `json:"windows,omitempty"`
+	Cursor     *PickerPoint   `json:"cursor,omitempty"`
+	Paused     bool           `json:"paused"`
+	StopKey    string         `json:"stopKey"`
+	PauseKey   string         `json:"pauseKey"`
+	Picker     int            `json:"picker"`
+	Full       bool           `json:"full"`
+	Existing   bool           `json:"existing"`
+	Copy       bool           `json:"copy"`
+	ScrollPick bool           `json:"scrollPick"`
+	Long       bool           `json:"long"`
+	Hint       string         `json:"hint"`
+	Warning    bool           `json:"warning"`
+	AutoScroll bool           `json:"autoScroll"`
+	ScrollFull bool           `json:"scrollFull"`
 }
 
 type State struct {

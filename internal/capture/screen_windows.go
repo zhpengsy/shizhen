@@ -29,9 +29,9 @@ var (
 	flush          = gdi32.NewProc("GdiFlush")
 )
 
-// MonitorBounds converts MyGo's Windows display ID (HMONITOR) to physical
-// coordinates. The origin may be negative and scaling may differ per display.
-func MonitorBounds(id int64) (image.Rectangle, error) {
+// MonitorBounds returns the full screen and the work area reserved for apps
+// in the same physical coordinates as the desktop capture.
+func MonitorBounds(id int64) (bounds, work image.Rectangle, err error) {
 	var info struct {
 		Size          uint32
 		Monitor, Work windows.Rect
@@ -39,10 +39,17 @@ func MonitorBounds(id int64) (image.Rectangle, error) {
 	}
 	info.Size = uint32(unsafe.Sizeof(info))
 	if ok, _, _ := getMonitorInfo.Call(uintptr(id), uintptr(unsafe.Pointer(&info))); ok == 0 {
-		return image.Rectangle{}, errors.New("屏幕连接已变更，请重新开始捕获")
+		return bounds, work, errors.New("屏幕连接已变更，请重新开始捕获")
 	}
-	m := info.Monitor
-	return image.Rect(int(m.Left), int(m.Top), int(m.Right), int(m.Bottom)), nil
+	rect := func(r windows.Rect) image.Rectangle {
+		return image.Rect(int(r.Left), int(r.Top), int(r.Right), int(r.Bottom))
+	}
+	bounds = rect(info.Monitor)
+	work = rect(info.Work).Intersect(bounds)
+	if work.Empty() {
+		work = bounds
+	}
+	return bounds, work, nil
 }
 
 type bitmapInfo struct {

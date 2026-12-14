@@ -184,7 +184,8 @@ func TestWebViewEditorAndPicker(t *testing.T) {
 			t.Fatalf("page result %v, error %v", value, err)
 		}
 	}
-	var screens, targets []PickerRect
+	var screens []PickerScreen
+	var targets []PickerRect
 	var cursor *PickerPoint
 	capturePicker := func() image.Image {
 		t.Helper()
@@ -236,6 +237,9 @@ func TestWebViewEditorAndPicker(t *testing.T) {
 		check(fmt.Sprintf(`
 			return ready && state.picker===%d && frozen.complete && !picker.classList.contains("preparing") ? "ok" : "premature reveal";
 		`, id))
+		if kind == "shot" {
+			check(`return $("#hint").getClientRects().length ? "screenshot hint still visible" : "ok"`)
+		}
 		if id == 1 {
 			// Inspect a rendered frame from the test WebView itself. No desktop
 			// pixels or user input are involved. Every source pixel has B=60.
@@ -388,7 +392,7 @@ func TestWebViewEditorAndPicker(t *testing.T) {
 		`, r.Dx(), r.Dy()))
 	}
 	for _, m := range layout.screens {
-		t.Logf("display %v, scale %.2f", m.bounds, m.display.ScaleFactor)
+		t.Logf("display %v, work area %v, scale %.2f", m.bounds, m.work, m.display.ScaleFactor)
 		checkBounds(layout.bounds)
 		s.mini(&job{screen: m, videoRect: m.bounds})
 		if got := s.tools.Bounds(); got != controllerBounds(m.display, m.bounds, m.bounds) {
@@ -401,19 +405,28 @@ func TestWebViewEditorAndPicker(t *testing.T) {
 	// Use an offset secondary display and synthetic pixels to test selection,
 	// toolbar placement, physical crop and annotation export together.
 	checkBounds(image.Rect(-1200, -120, 1200, 880))
-	screens = []PickerRect{{1200, 120, 1200, 880}, {0, 0, 1200, 1000}}
+	screens = []PickerScreen{
+		{PickerRect{1200, 120, 1200, 880}, PickerRect{1200, 120, 1200, 832}},
+		{PickerRect{0, 0, 1200, 1000}, PickerRect{0, 0, 1200, 928}},
+	}
 	source = image.NewRGBA(image.Rect(0, 0, 2400, 1000))
 	source.SetRGBA(125, 165, color.RGBA{R: 80, A: 255})
 	secondary := exercise(6, "shot", `
 		const pos=(x,y)=>({clientX:x*viewport.sx,clientY:y*viewport.sy,pointerId:9,target:picker,button:0,isPrimary:true,preventDefault(){}});
 		picker.onpointermove(pos(1500,200));
-		if ($("#hint").getBoundingClientRect().left < innerWidth/2) return "hint on wrong display";
+		if (cursorScreen!==state.screens[0]) return "wrong primary display";
 		picker.onpointermove(pos(500,500));
-		if ($("#hint").getBoundingClientRect().right > innerWidth/2) return "hint did not follow pointer";
+		if (cursorScreen!==state.screens[1]) return "wrong secondary display";
 		document.dispatchEvent(new KeyboardEvent("keydown",{key:"a",ctrlKey:true}));
 		if(area.x!==0 || area.w!==1200 || area.h!==1000) return "wrong full screen";
 		$('[data-action="reset"]').click();
 		picker.setPointerCapture=()=>{}; // synthetic pointers do not have a native ID
+		const top=pos(600,48);
+		top.target=document.elementFromPoint(top.clientX,top.clientY);
+		picker.onpointerdown(top);
+		picker.onpointerup(pos(810,180));
+		if (!area || area.x!==600 || area.y!==48 || area.w!==210 || area.h!==132) return "top of display blocked";
+		$('[data-action="reset"]').click();
 		picker.onpointerdown(pos(120,160));
 		picker.onpointermove(pos(620,560));
 		picker.onpointerup(pos(620,560));
@@ -450,10 +463,15 @@ func TestWebViewEditorAndPicker(t *testing.T) {
 		t.Fatal("second screen pixels or annotations shifted")
 	}
 	primary := exercise(7, "video", `
+		picker.onpointermove({clientX:innerWidth*.25,clientY:innerHeight*.5});
+		if ($("#hint").hidden || $("#hint").getBoundingClientRect().right>innerWidth/2) return "missing secondary video hint";
 		picker.onpointermove({clientX:innerWidth*.75,clientY:innerHeight*.5});
+		if ($("#hint").getBoundingClientRect().left<innerWidth/2) return "video hint did not follow pointer";
 		$("#whole").click();
 		const b=toolbar.getBoundingClientRect();
 		if(b.left<innerWidth/2 || b.right>innerWidth || b.top<innerHeight*.12) return "movie controls on wrong display";
+		const work=toScreen(state.screens[0].workArea);
+		if (b.bottom>work.y+work.h) return "movie controls overlap taskbar";
 		await submit("record");
 	`)
 	if primary.rect != image.Rect(1200, 120, 2400, 1000) {
@@ -495,6 +513,7 @@ func TestWebViewEditorAndPicker(t *testing.T) {
 		picker.onpointerup(pos(610,490));
 		if(area.x!==380 || area.y!==310 || area.w!==230 || area.h!==180) return "drag should override snap";
 		$('[data-action="reset"]').click();
+		if (!$("#hint").hidden) return "hint returned after reset";
 		picker.onpointerdown(pos(400,320));
 		picker.onpointerup(pos(401,321));
 		picker.onpointermove(pos(1600,440));
@@ -516,18 +535,16 @@ func TestWebViewEditorAndPicker(t *testing.T) {
 	}
 	// At fractional DPI a scaled 1px layer can rasterize wider than its DOM
 	// bounds. Check the actual light and dark pixels, including on a spanned desktop.
-	displays := []image.Rectangle{layout.bounds}
+	layouts := []captureLayout{layout}
 	if len(layout.screens) > 1 {
 		for _, m := range layout.screens {
-			displays = append(displays, m.bounds)
+			layouts = append(layouts, captureLayout{screens: []monitor{m}, bounds: m.bounds})
 		}
 	}
-	for i, display := range displays {
+	for i, desk := range layouts {
+		display := desk.bounds
 		checkBounds(display)
-		screens = nil
-		if display == layout.bounds {
-			screens = layout.pickerScreens()
-		}
+		screens = desk.pickerScreens()
 		source = image.NewRGBA(image.Rectangle{Max: display.Size()})
 		draw.Draw(source, source.Bounds(), image.White, image.Point{}, draw.Src)
 		if i == 0 && len(windows) > 0 {
@@ -610,10 +627,36 @@ func TestWebViewEditorAndPicker(t *testing.T) {
 		if misses > 0 {
 			t.Errorf("%d preview pixels resampled at scale %v", misses, scale)
 		}
+		// A maximized window ends at the taskbar. Ctrl+A includes the taskbar,
+		// but the editor controls must still fit inside the same work area.
+		check(`
+			for (const screen of state.screens) {
+				const work=toScreen(screen.workArea);
+				const fits=el=>{
+					const b=el.getBoundingClientRect();
+					return b.width>0 && b.height>0 && b.left>=work.x && b.top>=work.y &&
+						b.right<=work.x+work.w && b.bottom<=work.y+work.h;
+				};
+				area={...screen.workArea};
+				changeTool("box");
+				if (!fits(toolbar) || !fits(palette)) return "maximized controls overlap taskbar: "+JSON.stringify({
+					work,toolbar:toolbar.getBoundingClientRect()
+				});
+				cursorScreen=screen;
+				selectAll();
+				if (area.w!==screen.bounds.w || area.h!==screen.bounds.h || !fits(toolbar)) return "full display";
+				changeTool("pen");
+				manualPosition={x:innerWidth,y:innerHeight};
+				paintArea();
+				if (!fits(toolbar) || !fits(palette)) return "dragged controls overlap taskbar";
+				manualPosition=null;
+			}
+			return "ok";
+		`)
 		// A short selection at the bottom puts the toolbar above the frame.
 		// Leave room for the size label even with the color palette open.
 		check(`
-			const s=state.screens?.[0] || {x:0,y:0,w:state.width,h:state.height};
+			const s=state.screens[0].bounds;
 			if (s.w<1110 || s.h<570 || s.w*viewport.sx<530) return "ok";
 			const bounds=toScreen(s);
 			for (const [x,w] of [[275,772],[10,180]]) {

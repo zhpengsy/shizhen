@@ -17,6 +17,7 @@ import (
 type monitor struct {
 	display mygo.Display
 	bounds  image.Rectangle
+	work    image.Rectangle
 }
 
 type captureLayout struct {
@@ -31,6 +32,11 @@ type PickerRect struct {
 	H int `json:"h"`
 }
 
+type PickerScreen struct {
+	Bounds   PickerRect `json:"bounds"`
+	WorkArea PickerRect `json:"workArea"`
+}
+
 func pickerRect(r image.Rectangle) PickerRect {
 	return PickerRect{r.Min.X, r.Min.Y, r.Dx(), r.Dy()}
 }
@@ -40,11 +46,11 @@ func desktopLayout(span bool) (captureLayout, error) {
 	displays := mygo.Screen.Displays()
 	screens := make([]monitor, 0, len(displays))
 	for _, d := range displays {
-		r, err := capture.MonitorBounds(d.ID)
+		r, work, err := capture.MonitorBounds(d.ID)
 		if err != nil {
 			return captureLayout{}, err
 		}
-		screens = append(screens, monitor{display: d, bounds: r})
+		screens = append(screens, monitor{display: d, bounds: r, work: work})
 	}
 	return layoutFor(screens, cursor, span)
 }
@@ -78,15 +84,15 @@ func layoutFor(screens []monitor, cursor mygo.Point, span bool) (captureLayout, 
 	return l, nil
 }
 
-// The WebView and the crop both start at (0, 0) in the frozen bitmap.
-func (l captureLayout) pickerScreens() []PickerRect {
-	if len(l.screens) < 2 {
-		return nil
-	}
-	out := make([]PickerRect, 0, len(l.screens))
+// The crop may include the taskbar. Controls must stay in the work area
+// even for a single display. Both rectangles start at the bitmap origin.
+func (l captureLayout) pickerScreens() []PickerScreen {
+	out := make([]PickerScreen, 0, len(l.screens))
 	for _, m := range l.screens {
-		r := m.bounds.Sub(l.bounds.Min)
-		out = append(out, pickerRect(r))
+		out = append(out, PickerScreen{
+			Bounds:   pickerRect(m.bounds.Sub(l.bounds.Min)),
+			WorkArea: pickerRect(m.work.Sub(l.bounds.Min)),
+		})
 	}
 	return out
 }

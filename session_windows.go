@@ -111,7 +111,8 @@ func (s *Studio) pick(j *job, img image.Image, initialHeight int) (selection, er
 		ScrollPick: j.allowScroll && j.config.Options.ShotArea == "scroll"}
 	window := j.layout.bounds
 	if existing || long {
-		window = j.screen.bounds
+		// The editor displays a separate image and can use the work area directly.
+		window = j.screen.work
 	} else {
 		state.Screens = j.layout.pickerScreens()
 		if len(targets) > 0 {

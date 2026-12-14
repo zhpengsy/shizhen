@@ -1,6 +1,7 @@
 "use strict";
 
 const picker=$("#picker"), bar=$("#bar"), frame=$("#region"), frozen=$("#frozen");
+const hint=$("#hint");
 const toolbar=$("#toolbar"), palette=$("#palette"), writing=$("#writing"), caption=$("#caption");
 const shades=$$("#shade>div");
 const ink=new Markup($("#ink"),frozen);
@@ -117,22 +118,24 @@ function previewWindow(disabled,screenChanged=false) {
   paintArea();
 }
 
-// Screen rectangles use the same physical image coordinates as the selection.
-// Keep controls on the display that contains most of the selection.
+// Use the full display to choose the screen containing most of the selection.
 function controlBounds() {
   if (!cursorScreen) return {x:0,y:0,w:innerWidth,h:innerHeight};
   let screen=cursorScreen,best=0;
   if (area) {
     for (const s of state.screens) {
-      const w=Math.min(area.x+area.w,s.x+s.w)-Math.max(area.x,s.x);
-      const h=Math.min(area.y+area.h,s.y+s.h)-Math.max(area.y,s.y);
+      const b=s.bounds;
+      const w=Math.min(area.x+area.w,b.x+b.w)-Math.max(area.x,b.x);
+      const h=Math.min(area.y+area.h,b.y+b.h)-Math.max(area.y,b.y);
       if (w>0 && h>0 && w*h>best) {
         best=w*h;
         screen=s;
       }
     }
   }
-  return toScreen(screen);
+  // The taskbar may cover the picker, including on a secondary display.
+  // Only constrain the controls. Selection and export keep the full bitmap.
+  return toScreen(screen.workArea);
 }
 function positionMessage(el,screen) {
   place(el,screen.x+screen.w/2,screen.y+24);
@@ -141,11 +144,11 @@ function positionMessage(el,screen) {
 function trackScreen(e) {
   if (!ready || (!cursorScreen && !state.windows)) return;
   const x=e.clientX/viewport.sx,y=e.clientY/viewport.sy;
-  const next=state.screens?.find(s=>hasPixel(s,x,y));
+  const next=state.screens?.find(s=>hasPixel(s.bounds,x,y));
   const changed=next && next!==cursorScreen;
   if (changed) {
     cursorScreen=next;
-    if (!area) positionMessage($("#hint"),controlBounds());
+    if (!hint.hidden) positionMessage(hint,controlBounds());
   }
   if (state.windows && !gesture && !area) {
     hoverPoint={x,y};
@@ -206,7 +209,7 @@ function paintArea() {
   const visible=rect && rect.w>0 && rect.h>0;
   const chosen=!!(visible && area);
   picker.classList.toggle("moving",chosen && tool==="move");
-  $("#hint").hidden=!!area;
+  hint.hidden=!!area || (!isVideo() && !state.existing);
   frame.classList.toggle("preview",!!visible && !area);
   frame.hidden=caption.hidden=!visible;
   ink.canvas.hidden=!chosen;
@@ -214,7 +217,7 @@ function paintArea() {
   toolbar.hidden=!chosen || !!(gesture && ["create","resize","move"].includes(gesture.type));
   $("#object").hidden=true;
   const screen=controlBounds();
-  if (!area) positionMessage($("#hint"),screen);
+  if (!hint.hidden) positionMessage(hint,screen);
   if (!visible) {
     paintShade({x:0,y:0,w:0,h:0});
     return;
@@ -280,7 +283,7 @@ function changeTool(next) {
 function selectAll() {
   if (!ready) return;
   hoverWindow=null;
-  area=cursorScreen ? {...cursorScreen} : {x:0,y:0,w:state.width,h:state.height};
+  area=cursorScreen ? {...cursorScreen.bounds} : {x:0,y:0,w:state.width,h:state.height};
   if (isVideo()) {
     area.w-=area.w%2;
     area.h-=area.h%2;
@@ -297,19 +300,19 @@ function beginSelection(next) {
   gesture=area=typing=manualPosition=null;
   hoverPoint=next.cursor;
   hoverWindow=next.full ? null : windowAt(hoverPoint);
-  cursorScreen=next.screens?.find(r=>hoverPoint && hasPixel(r,hoverPoint.x,hoverPoint.y)) || next.screens?.[0];
+  cursorScreen=next.screens?.find(s=>hoverPoint && hasPixel(s.bounds,hoverPoint.x,hoverPoint.y)) || next.screens?.[0];
   viewport={x:0,y:0,sx:innerWidth/next.width,sy:innerHeight/next.height};
-  positionMessage($("#hint"),controlBounds());
   tool="move";
   selected=-1;
-  $("#hint").hidden=false;
+  hint.hidden=true;
   $("#notice").hidden=$("#object").hidden=writing.hidden=toolbar.hidden=frame.hidden=caption.hidden=true;
   picker.classList.remove("moving");
   picker.classList.add("preparing");
   picker.classList.toggle("editor",!!(next.long || next.existing));
-  $("#whole").disabled=true;
-  $("#whole").textContent=next.existing || next.long ? "整张图" : "全屏";
-  $("#help").textContent="正在准备选区…";
+  if (isVideo() || next.existing) {
+    $("#whole").textContent=next.existing ? "整张图" : "全屏";
+    $("#help").textContent=next.existing ? "拖动裁剪图片，或选择整张图" : "拖动框选录制区域，调整后确认　Esc 取消";
+  }
   frame.classList.toggle("video",isVideo());
   $("#confirm").classList.toggle("record",isVideo());
   $("#confirm").disabled=false;
@@ -324,7 +327,6 @@ function beginSelection(next) {
   $("#height").max=next.height;
   const failed=()=>{
     if (state!==next) return;
-    $("#help").textContent="加载画面失败";
     call("PickerReady",next.picker,false);
   };
   frozen.onload=async ()=>{
@@ -335,11 +337,6 @@ function beginSelection(next) {
       return;
     }
     ready=true;
-    $("#whole").disabled=false;
-    $("#help").textContent=isVideo() ? "拖动框选录制区域，调整后确认　Esc 取消" : "拖动框选截图区域，松开后编辑　Esc 取消";
-    if (next.windows?.length) $("#help").textContent="悬停自动框选窗口，单击锁定，拖动自由框选　Esc 取消";
-    if (next.scrollPick) $("#help").textContent=next.windows?.length ? "悬停自动框选窗口，单击锁定或拖动框选滚动区域　Esc 取消" : "框选要滚动的内容，尽量避开固定栏　Esc 取消";
-    if (next.long || next.existing) $("#help").textContent="拖动裁剪图片，或选择整张图";
     if (!areaOnly()) ink.reset(next.width,next.height);
     layout();
     if (next.full) selectAll();

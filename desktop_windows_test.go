@@ -59,15 +59,19 @@ func TestDesktopLayout(t *testing.T) {
 	// The logical and physical origins of each display agree here because
 	// the smallest scale is 100%. Individual screen sizes still differ.
 	screens := []monitor{
-		{mygo.Display{ID: 1, ScaleFactor: 1.5, Bounds: mygo.Rectangle{X: -2160, Y: -540, Width: 1440, Height: 1080}}, image.Rect(-2160, -540, 0, 1080)},
-		{mygo.Display{ID: 2, ScaleFactor: 1, Primary: true, Bounds: mygo.Rectangle{Width: 1920, Height: 1080}}, image.Rect(0, 0, 1920, 1080)},
-		{mygo.Display{ID: 3, ScaleFactor: 1.25, Bounds: mygo.Rectangle{X: 1920, Y: 180, Width: 1280, Height: 720}}, image.Rect(1920, 180, 3520, 1080)},
+		{mygo.Display{ID: 1, ScaleFactor: 1.5, Bounds: mygo.Rectangle{X: -2160, Y: -540, Width: 1440, Height: 1080}}, image.Rect(-2160, -540, 0, 1080), image.Rect(-2100, -540, 0, 1080)},
+		{mygo.Display{ID: 2, ScaleFactor: 1, Primary: true, Bounds: mygo.Rectangle{Width: 1920, Height: 1080}}, image.Rect(0, 0, 1920, 1080), image.Rect(0, 0, 1920, 1032)},
+		{mygo.Display{ID: 3, ScaleFactor: 1.25, Bounds: mygo.Rectangle{X: 1920, Y: 180, Width: 1280, Height: 720}}, image.Rect(1920, 180, 3520, 1080), image.Rect(1920, 240, 3520, 1080)},
 	}
 	layout, err := layoutFor(screens, mygo.Point{X: 40, Y: 50}, true)
 	if err != nil || layout.bounds != image.Rect(-2160, -540, 3520, 1080) {
 		t.Fatalf("desktop bounds %v, err %v", layout.bounds, err)
 	}
-	want := []PickerRect{{2160, 540, 1920, 1080}, {0, 0, 2160, 1620}, {4080, 720, 1600, 900}}
+	want := []PickerScreen{
+		{PickerRect{2160, 540, 1920, 1080}, PickerRect{2160, 540, 1920, 1032}},
+		{PickerRect{0, 0, 2160, 1620}, PickerRect{60, 0, 2100, 1620}},
+		{PickerRect{4080, 720, 1600, 900}, PickerRect{4080, 780, 1600, 840}},
+	}
 	if got := layout.pickerScreens(); !slices.Equal(got, want) {
 		t.Fatalf("picker screens %v, want %v", got, want)
 	}
@@ -95,8 +99,12 @@ func TestDesktopLayout(t *testing.T) {
 		{mygo.Point{X: 200, Y: -800}, screens[1]}, // outside the current desktop
 	} {
 		full, err := layoutFor(screens, tc.cursor, false)
-		if err != nil || full.bounds != tc.want.bounds || len(full.screens) != 1 || full.pickerScreens() != nil {
+		if err != nil || full.bounds != tc.want.bounds || len(full.screens) != 1 {
 			t.Errorf("full screen at %v: %+v, %v", tc.cursor, full, err)
+		}
+		wantScreen := PickerScreen{pickerRect(tc.want.bounds.Sub(tc.want.bounds.Min)), pickerRect(tc.want.work.Sub(tc.want.bounds.Min))}
+		if got := full.pickerScreens(); len(got) != 1 || got[0] != wantScreen {
+			t.Errorf("single screen at %v: %+v, want %+v", tc.cursor, got, wantScreen)
 		}
 	}
 	if _, err := layoutFor(nil, mygo.Point{}, true); err == nil {
@@ -105,8 +113,8 @@ func TestDesktopLayout(t *testing.T) {
 }
 
 func TestVerticallyStackedScreens(t *testing.T) {
-	top := monitor{mygo.Display{Bounds: mygo.Rectangle{X: 160, Y: -900, Width: 1600, Height: 900}}, image.Rect(160, -900, 1760, 0)}
-	bottom := monitor{mygo.Display{Primary: true, Bounds: mygo.Rectangle{Width: 1920, Height: 1080}}, image.Rect(0, 0, 1920, 1080)}
+	top := monitor{display: mygo.Display{Bounds: mygo.Rectangle{X: 160, Y: -900, Width: 1600, Height: 900}}, bounds: image.Rect(160, -900, 1760, 0)}
+	bottom := monitor{display: mygo.Display{Primary: true, Bounds: mygo.Rectangle{Width: 1920, Height: 1080}}, bounds: image.Rect(0, 0, 1920, 1080)}
 	layout, err := layoutFor([]monitor{bottom, top}, mygo.Point{X: 900, Y: -450}, true)
 	if err != nil || layout.bounds != image.Rect(0, -900, 1920, 1080) || layout.screens[0] != top {
 		t.Fatalf("top screen layout %+v, %v", layout, err)
