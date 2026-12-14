@@ -11,6 +11,7 @@ button>* {pointer-events:none}
 button svg {width:19px;height:19px}
 #picker {position:fixed;inset:0;cursor:crosshair;touch-action:none;overflow:hidden}
 #picture,#frozen,#ink {position:absolute;pointer-events:none;inset:0;width:100%;height:100%}
+#draft {position:absolute;pointer-events:none;transform:translateZ(0)}
 #picker.preparing {visibility:hidden}
 #picture {inset:auto;isolation:isolate;transform:translateZ(0)}
 #picker:not(.editor) #frozen {image-rendering:pixelated}

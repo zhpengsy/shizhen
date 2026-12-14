@@ -277,6 +277,20 @@ func TestWebViewEditorAndPicker(t *testing.T) {
 			return selection{}
 		}
 	}
+	const pointer = `
+		const pos=(x,y)=>({clientX:x*viewport.sx,clientY:y*viewport.sy,pointerId:9,target:picker,button:0,isPrimary:true,preventDefault(){}});
+		picker.setPointerCapture=()=>{};
+	`
+	strokes := exercise(100, "shot", pointer+checkLiveStrokes+`
+		delete picker.setPointerCapture;
+		await submit("save");
+	`)
+	if strokes.ink == nil || strokes.rect != image.Rect(40, 30, 720, 545) {
+		t.Fatal("missing brush strokes")
+	}
+	if _, _, _, alpha := strokes.ink.At(440, 150).RGBA(); alpha == 0 {
+		t.Fatal("missing release coordinates in exported pen stroke")
+	}
 	shot := exercise(1, "shot", `
         area={x:20,y:10,w:600,h:400};
         renderControls();
@@ -362,6 +376,15 @@ func TestWebViewEditorAndPicker(t *testing.T) {
 		const tip=toolCursor.getBoundingClientRect();
 		if (!tip.width || Math.abs(tip.left+tip.width/2-mouse.clientX)>.1 ||
 			Math.abs(tip.top+tip.height/2-mouse.clientY)>.1) return "offset tip after scrolling";
+		picker.setPointerCapture=()=>{};
+		picker.onpointerdown({...mouse,button:0,isPrimary:true,pointerId:7,preventDefault(){}});
+		const layer=ink.draft.getBoundingClientRect();
+		const x=Math.floor((mouse.clientX-layer.left)*ink.draft.width/layer.width);
+		const row=Math.floor((mouse.clientY-layer.top)*ink.draft.height/layer.height);
+		if (layer.height>innerHeight+2 || !ink.preview.getImageData(x,row,1,1).data[3]) return "long stroke offset";
+		picker.onpointercancel();
+		delete picker.setPointerCapture;
+		picker.onpointermove(mouse);
 		changeTool("box");
 		const a=createMark({x:40,y:2120});
 		extendMark(a,{x:190,y:2340},false);
@@ -502,10 +525,6 @@ func TestWebViewEditorAndPicker(t *testing.T) {
 	}
 	targets = []PickerRect{{300, 200, 600, 380}, {100, 100, 950, 820}, {1320, 180, 710, 620}}
 	cursor = &PickerPoint{360, 345}
-	const pointer = `
-		const pos=(x,y)=>({clientX:x*viewport.sx,clientY:y*viewport.sy,pointerId:9,target:picker,button:0,isPrimary:true,preventDefault(){}});
-		picker.setPointerCapture=()=>{};
-	`
 	snapped := exercise(9, "shot", pointer+`
 		if (area || hoverWindow!==state.windows[0] || !frame.classList.contains("preview") ||
 			frame.hidden || !toolbar.hidden || getComputedStyle(frame.querySelector("b")).display!=="none") return "initial window preview";
@@ -717,6 +736,78 @@ func TestWebViewEditorAndPicker(t *testing.T) {
     `)
 }
 
+// Simulate bursts of input between frames, including a turn coalesced by
+// WebView2. Count canvas operations instead of asserting hardware timings.
+const checkLiveStrokes = `
+	area={x:40,y:30,w:680,h:515};
+	const pixel=(x,y)=>ink.ctx.getImageData(x,y,1,1).data;
+	const flush=()=>{cancelAnimationFrame(gesture.frame);paintDraft()};
+	changeTool("pen");
+	picker.onpointerdown(pos(100,100));
+	picker.onpointerup(pos(100,100));
+	if (!pixel(100,100)[3] || $("#undo").disabled) return "pen tap: "+[pixel(100,100)[3],$("#undo").disabled,ink.entries.length];
+	const paint=ink.paint,draw=ink.draw;
+	let replays=0,redraws=0,segments=[];
+	ink.draw=function(...args){redraws++;return draw.apply(this,args)};
+	ink.paint=function(mark,ctx,from) {
+		if (mark===ink.entries[0]) replays++;
+		if (ctx===ink.preview) segments.push([from,mark.points.length]);
+		return paint.call(this,mark,ctx,from);
+	};
+	picker.onpointerdown(pos(100,180));
+	picker.onpointermove({...pos(200,180),getCoalescedEvents:()=>[pos(150,120),pos(200,180)]});
+	const pending=gesture.frame;
+	for (let x=201;x<=300;x++) picker.onpointermove(pos(x,180));
+	if (!pending || pending!==gesture.frame || segments.length!==1) return "multiple paints per frame";
+	flush();
+	if (!ink.preview.getImageData(110,90,1,1).data[3] || pixel(150,120)[3]) return "lost turn or modified base";
+	picker.onpointermove(pos(350,180));
+	flush();
+	if (segments.length!==3 || segments[2][0]!==segments[1][1]-1) return "repainted old stroke points";
+	picker.onpointermove(pos(400,180));
+	picker.onpointerup(pos(480,180));
+	ink.paint=paint;ink.draw=draw;
+	if (replays || redraws || !ink.draft.hidden || !pixel(480,180)[3] || !pixel(150,120)[3]) return "stroke commit";
+	changeTool("highlighter");
+	picker.onpointerdown(pos(100,260));
+	picker.onpointermove(pos(400,260));
+	flush();
+	picker.onpointerup(pos(100,260));
+	if (Math.abs(pixel(250,260)[3]-255*.41)>1) return "highlighter overlap";
+	changeTool("mosaic");
+	$('[data-mask="brush"]').click();
+	const size=mosaicBlock(),texture=ink.pixels.get(size);
+	picker.onpointerdown(pos(100,400));
+	for (let x=111;x<=650;x+=11) {
+		picker.onpointermove(pos(x,400));
+		flush();
+	}
+	const expected=ink.preview.getImageData(310,370,1,1).data;
+	picker.onpointerup(pos(675,400));
+	if (!texture || ink.pixels.get(size)!==texture) return "mosaic texture rebuilt during drag";
+	const block=pixel(350,400);
+	if (block[3]!==255 || block.some((v,i)=>v!==expected[i]) || pixel(350,340)[3]) return "mosaic alignment";
+	// The red channel of the test source varies with x. A continuous stroke
+	// should have one color per source block, including across frame boundaries.
+	const strip=ink.ctx.getImageData(135,400,475,1).data;
+	let edges=0;
+	for (let i=0;i<strip.length;i+=4) {
+		if (strip[i+3]!==255) return "gap in continuous mosaic";
+		if (i && strip[i]!==strip[i-4]) edges++;
+	}
+	if (Math.abs(edges-475*Math.ceil(state.width/size)/state.width)>2) return "mosaic block spacing: "+edges;
+	historyStep(false);
+	if (pixel(350,400)[3] || !pixel(150,120)[3]) return "undo stroke";
+	historyStep(true);
+	if (pixel(350,400).some((v,i)=>v!==block[i])) return "redo stroke";
+	picker.onpointerdown(pos(100,480));
+	picker.onpointermove(pos(640,480));
+	picker.onpointercancel();
+	if (!ink.draft.hidden || gesture || ink.entries.length!==4 || pixel(100,480)[3]) return "cancelled stroke";
+	$('[data-mask="area"]').click();
+	changeTool("move");
+`
+
 // Check each tip against real canvas pixels at the current monitor scale.
 // Cancel the strokes so the caller can test export with only a hovering tip.
 const checkToolCursors = `
@@ -740,7 +831,10 @@ const checkToolCursors = `
 			if (Math.abs(moved.left+moved.width/2-end.clientX)>.1 || moved.width!==tip.width) return "tip while drawing";
 			const line=gesture.mark.line;
 			const radius=Math.ceil(line/2)+3;
-			const column=ink.ctx.getImageData(cx,cy-radius,1,2*radius).data;
+			// An offscreen WebView can defer animation frames indefinitely.
+			cancelAnimationFrame(gesture.frame);
+			paintDraft();
+			const column=ink.preview.getImageData(cx-area.x+20,cy-area.y-radius,1,2*radius).data;
 			// Sum partial coverage at antialiased edges relative to the stroke center.
 			const alpha=column[4*radius+3];
 			if (!alpha) return "missing "+kind+" stroke";
@@ -749,8 +843,12 @@ const checkToolCursors = `
 			if (Math.abs(tip.width-line*viewport.sx)>.1 || Math.abs(tip.height-line*viewport.sy)>.1 ||
 				Math.abs(tip.height/viewport.sy-painted)>1.1)
 				return kind+" tip "+n+" vs stroke: "+tip.height/viewport.sy+" vs "+painted;
-			picker.onpointercancel();
-			if (!toolCursor.hidden || picker.style.cursor) return "tip after cancel";
+			picker.onpointerup(end);
+			const final=ink.ctx.getImageData(cx+20,cy-radius,1,2*radius).data;
+			const opacity=kind==="highlighter" ? .41 : 1;
+			if (!ink.draft.hidden || final.some((v,i)=>i%4===3 && Math.abs(v-column[i]*opacity)>2))
+				return "preview differs from "+kind+" stroke";
+			historyStep(false);
 			picker.onpointermove(mouse);
 		}
 	}
@@ -764,6 +862,7 @@ const checkToolCursors = `
 		Math.abs(rect.top-corner.clientY)>.1 || Math.abs(rect.right-mouse.clientX)>.1 ||
 		Math.abs(rect.bottom-mouse.clientY)>.1) return "rectangle mosaic bounds";
 	picker.onpointercancel();
+	if (!toolCursor.hidden || picker.style.cursor || !ink.draft.hidden) return "preview after cancel";
 	$('[data-weight="1"]').click();
 	picker.onpointermove(mouse);
 	changeTool("text");

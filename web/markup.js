@@ -3,6 +3,7 @@
 // Coordinates and line weights are always in source pixels. Only the DOM
 // controls use CSS pixels. Undo retains commands, not full-size bitmaps.
 const fontFamily = '"Segoe UI", "Microsoft YaHei UI", sans-serif';
+const highlightOpacity=.41;
 
 function numberLabel(a) {
   return {
@@ -59,14 +60,18 @@ function touches(a,p,tolerance) {
 }
 
 class Markup {
-  constructor(canvas,source) {
+  constructor(canvas,source,draft) {
     this.canvas=canvas;
     this.ctx=canvas.getContext("2d");
+    this.draft=draft;
+    this.preview=draft.getContext("2d");
     this.source=source;
     this.pixels=new Map();
     this.reset(0,0);
   }
   reset(w,h) {
+    this.draft.hidden=true;
+    this.draft.width=this.draft.height=0;
     this.canvas.width=w;
     this.canvas.height=h;
     this.entries=[];
@@ -77,12 +82,58 @@ class Markup {
   hit(p,tolerance) {
     return this.entries.findLastIndex(a => touches(a,p,tolerance));
   }
-  commit(next) {
+  remember(next) {
     this.undoStack.push(this.entries);
     if (this.undoStack.length>100) this.undoStack.shift();
     this.redoStack=[];
     this.entries=next;
+  }
+  commit(next) {
+    this.remember(next);
     this.draw();
+  }
+  // Keep the committed canvas untouched while dragging. Limit the temporary
+  // surface to the visible selection even for a 30,000-pixel scrolling shot.
+  beginDraft(a,r,sx,sy) {
+    const el=this.draft,c=this.preview;
+    const w=Math.min(r.w,Math.max(1,Math.ceil(r.w*sx*devicePixelRatio)));
+    const h=Math.min(r.h,Math.max(1,Math.ceil(r.h*sy*devicePixelRatio)));
+    if (el.width!==w) el.width=w;
+    if (el.height!==h) el.height=h;
+    el.style.left=r.x*sx+"px";
+    el.style.top=r.y*sy+"px";
+    el.style.width=r.w*sx+"px";
+    el.style.height=r.h*sy+"px";
+    // Composite the entire highlighter stroke once. Overlapping segments
+    // within one stroke must never build up additional opacity.
+    el.style.opacity=a.kind==="highlighter" ? highlightOpacity : 1;
+    c.resetTransform();
+    c.clearRect(0,0,w,h);
+    c.setTransform(w/r.w,0,0,h/r.h,-r.x*w/r.w,-r.y*h/r.h);
+    this.painted=0;
+    el.hidden=false;
+    if (a.points) this.drawDraft(a);
+  }
+  drawDraft(a) {
+    if (a.points) {
+      if (a.points.length===this.painted) return;
+      this.paint(a,this.preview,Math.max(0,this.painted-1));
+      this.painted=a.points.length;
+    } else {
+      const c=this.preview;
+      c.save();
+      c.resetTransform();
+      c.clearRect(0,0,this.draft.width,this.draft.height);
+      c.restore();
+      this.paint(a,c);
+    }
+  }
+  finishDraft(a) {
+    this.draft.hidden=true;
+    if (!a) return;
+    // Rasterize just the new mark in source pixels, exactly as undo/redo do.
+    this.remember([...this.entries,a]);
+    this.paint(a);
   }
   history(redo) {
     const [from,to] = redo ? [this.redoStack,this.undoStack] : [this.undoStack,this.redoStack];
@@ -95,8 +146,7 @@ class Markup {
     this.ctx.clearRect(0,0,this.canvas.width,this.canvas.height);
     for (const mark of entries) this.paint(mark);
   }
-  paint(a) {
-    const c=this.ctx;
+  paint(a,c=this.ctx,from=0) {
     c.save();
     c.lineCap=c.lineJoin="round";
     c.strokeStyle=c.fillStyle=a.color;
@@ -130,13 +180,29 @@ class Markup {
         c.fill();
         break;
       }
+      case "mosaic":
       case "highlighter":
-      case "pen":
-        if (a.kind==="highlighter") c.globalAlpha=.41;
-        c.moveTo(a.x,a.y);
-        for (const p of a.points) c.lineTo(p.x,p.y);
-        c.stroke();
+      case "pen": {
+        if (a.kind==="mosaic") {
+          c.imageSmoothingEnabled=false;
+          c.strokeStyle=c.fillStyle=this.mosaicPattern(a.block);
+          if (!a.points) {
+            c.fillRect(a.x,a.y,a.end.x-a.x,a.end.y-a.y);
+            break;
+          }
+        }
+        if (a.kind==="highlighter" && c===this.ctx) c.globalAlpha=highlightOpacity;
+        const first=a.points[from];
+        if (a.points.length===1) {
+          c.arc(first.x,first.y,a.line/2,0,2*Math.PI);
+          c.fill();
+        } else {
+          c.moveTo(first.x,first.y);
+          for (let i=from+1;i<a.points.length;i++) c.lineTo(a.points[i].x,a.points[i].y);
+          c.stroke();
+        }
         break;
+      }
       case "number": {
         const label=numberLabel(a);
         c.arc(a.x,a.y,a.font*.76,0,2*Math.PI);
@@ -165,38 +231,26 @@ class Markup {
         });
         break;
       }
-      case "mosaic":
-        this.mosaic(a);
-        break;
     }
     c.restore();
   }
-  mosaic(a) {
-    const c=this.ctx;
+  mosaicPattern(block) {
     const {width:w,height:h}=this.canvas;
-    // Cache a small, downsampled version of the original. No original
-    // pixels are painted over the mosaic when the transparent layer exports.
-    if (!this.pixels.has(a.block)) {
-      const small=document.createElement("canvas");
-      small.width=Math.ceil(w/a.block);
-      small.height=Math.ceil(h/a.block);
-      const ctx=small.getContext("2d");
+    // A source-aligned pattern lets the same round stroke paint only the
+    // affected pixels, without building a clip from hundreds of circles.
+    if (!this.pixels.has(block)) {
+      // WebView2 can read a GPU-backed pattern back on every stroke segment.
+      // Keep only the small, reusable texture in CPU memory. The visible
+      // drawing surfaces retain their default acceleration.
+      const small=new OffscreenCanvas(Math.ceil(w/block),Math.ceil(h/block));
+      const ctx=small.getContext("2d",{willReadFrequently:true});
       ctx.imageSmoothingQuality="high";
       ctx.drawImage(this.source,0,0,small.width,small.height);
-      this.pixels.set(a.block,small);
+      const pattern=this.ctx.createPattern(small,"no-repeat");
+      pattern.setTransform(new DOMMatrix().scale(w/small.width,h/small.height));
+      this.pixels.set(block,pattern);
     }
-    if (a.points) {
-      const radius=a.line/2;
-      for (const p of a.points) {
-        c.moveTo(p.x+radius,p.y);
-        c.arc(p.x,p.y,radius,0,2*Math.PI);
-      }
-    } else {
-      c.rect(a.x,a.y,a.end.x-a.x,a.end.y-a.y);
-    }
-    c.clip();
-    c.imageSmoothingEnabled=false;
-    c.drawImage(this.pixels.get(a.block),0,0,w,h);
+    return this.pixels.get(block);
   }
   export(rect) {
     if (!this.entries.length) return "";

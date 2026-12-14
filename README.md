@@ -1,4 +1,4 @@
-# 拾帧 1.7.7
+# 拾帧 1.7.9
 
 Windows 11 x64 截图、录屏工具，使用 [MyGo](https://mygo.run/zh/docs) 和 Go 编写。双击 `dist\拾帧.exe` 即可运行。界面和图标都在程序里，运行时无需安装 Go、Node.js 或 FFmpeg。
 

@@ -6,7 +6,7 @@ const toolCursor=$("#toolCursor");
 const roundTips=new Set(["pen","highlighter","mosaic","number"]);
 const toolbar=$("#toolbar"), palette=$("#palette"), writing=$("#writing"), caption=$("#caption");
 const shades=$$("#shade>div");
-const ink=new Markup($("#ink"),frozen);
+const ink=new Markup($("#ink"),frozen,$("#draft"));
 const clamp=(n,lo,hi)=>Math.max(lo,Math.min(hi,n));
 const isVideo=()=>state.kind==="video";
 const areaOnly=()=>isVideo() || state.scrollPick;
@@ -254,9 +254,13 @@ function paintArea() {
   }
 }
 
-function renderControls() {
+function updateHistoryButtons() {
   $("#undo").disabled=!ink.undoStack.length;
   $("#redo").disabled=!ink.redoStack.length;
+}
+
+function renderControls() {
+  updateHistoryButtons();
   $("#remove").hidden=selected<0;
   $("#drawing").hidden=!!areaOnly();
   $("#scrollStart").hidden=!!(areaOnly() || state.existing || state.long);
@@ -273,6 +277,8 @@ function renderControls() {
   $("#swatches").hidden=tool==="mosaic";
   $("#toolHint").textContent=hints[tool] || "";
   paintArea();
+  // Prepare the pixelated source on tool/weight selection, before pen-down.
+  if (tool==="mosaic" && ready && area && !areaOnly()) ink.mosaicPattern(mosaicBlock());
 }
 
 function changeTool(next) {
@@ -354,6 +360,7 @@ function beginSelection(next) {
 
 function closeSelection() {
   cancelPaint();
+  if (gesture?.frame) cancelAnimationFrame(gesture.frame);
   clearCursor();
   ready=false;
   gesture=typing=area=null;
@@ -365,13 +372,17 @@ function closeSelection() {
   ink.reset(0,0);
 }
 
+function mosaicBlock() {
+  return Math.max(3,Math.round([8,15,26][weight]/viewport.sx));
+}
+
 function createMark(p,kind=tool) {
   const scale=1/viewport.sx;
   const a={...p,kind,color,line:Math.max(1,[2,4,7][weight]*scale),font:[17,24,34][weight]*scale};
   if (kind==="number") a.value=ink.entries.reduce((n,m)=>m.kind==="number" ? Math.max(n,m.value) : n,0)+1;
   if (kind==="highlighter") a.line=[10,18,28][weight]*scale;
   if (kind==="mosaic") {
-    a.block=Math.max(3,Math.round([8,15,26][weight]*scale));
+    a.block=mosaicBlock();
     a.line=a.block*3;
   }
   if (kind==="pen" || kind==="highlighter" || (kind==="mosaic" && mask==="brush")) a.points=[p];
@@ -499,8 +510,7 @@ function changeArea(type,edge,p) {
 function extendMark(a,p,straight) {
   if (a.points) {
     const prev=a.points.at(-1);
-    const steps=a.kind==="mosaic" ? Math.ceil(Math.hypot(p.x-prev.x,p.y-prev.y)/(a.line*.3)) : 1;
-    for (let i=1;i<=steps;i++) a.points.push({x:prev.x+(p.x-prev.x)*i/steps,y:prev.y+(p.y-prev.y)*i/steps});
+    if (prev.x!==p.x || prev.y!==p.y) a.points.push(p);
   } else {
     a.end=p;
     if (straight && a.kind==="arrow") {
@@ -508,6 +518,31 @@ function extendMark(a,p,straight) {
       else a.end={x:a.x,y:p.y};
     }
   }
+}
+
+function beginDraft(mark) {
+  const r={...area};
+  if (inspectLong()) {
+    r.y=Math.max(area.y,Math.floor(-viewport.y/viewport.sy));
+    r.h=Math.min(area.y+area.h,Math.ceil((innerHeight-viewport.y)/viewport.sy))-r.y;
+  }
+  ink.beginDraft(mark,r,viewport.sx,viewport.sy);
+}
+
+function sampleMark(mark,e) {
+  // Preserve bends between screen refreshes, including high-rate mouse and
+  // pen samples that WebView2 delivered in one pointer event.
+  if (mark.points && e.getCoalescedEvents) {
+    for (const sample of e.getCoalescedEvents()) extendMark(mark,point(sample,true));
+  }
+  extendMark(mark,point(e,true),e.shiftKey);
+}
+
+function paintDraft() {
+  const g=gesture;
+  if (g?.type!=="draw") return;
+  g.frame=0;
+  ink.drawDraft(g.mark);
 }
 
 function updateDrag(e,immediate=false) {
@@ -523,8 +558,12 @@ function updateDrag(e,immediate=false) {
     manualPosition={x:e.clientX-g.dx,y:e.clientY-g.dy};
     positionToolbar(toScreen(area));
   } else if (g.type==="draw") {
-    extendMark(g.mark,point(e,true),e.shiftKey);
-    ink.draw([...ink.entries,g.mark]);
+    if (immediate) {
+      beginDraft(g.mark);
+    } else {
+      sampleMark(g.mark,e);
+      if (!g.frame) g.frame=requestAnimationFrame(paintDraft);
+    }
   } else if (g.type==="object") {
     const p=point(e,true);
     g.mark=shifted(ink.entries[g.index],p.x-g.start.x,p.y-g.start.y);
@@ -590,17 +629,24 @@ window.addEventListener("blur",clearCursor);
 picker.onpointerup=e=>{
   if (!gesture || gesture.id!==e.pointerId) return;
   // Commit the release coordinates even if the next animation frame is pending.
-  updateDrag(e);
   const g=gesture;
+  if (g.type==="draw") {
+    if (g.frame) cancelAnimationFrame(g.frame);
+    const a=g.mark;
+    sampleMark(a,e);
+    gesture=null;
+    if (a.points || Math.abs(a.x-a.end.x)>1 || Math.abs(a.y-a.end.y)>1) ink.finishDraft(a);
+    else ink.finishDraft();
+    updateHistoryButtons();
+    moveCursor(e);
+    return;
+  }
+  updateDrag(e);
   gesture=null;
   if (g.type==="snap") {
     area={...g.target};
     hoverWindow=manualPosition=null;
     selected=-1;
-  } else if (g.type==="draw") {
-    const b=boundsOf(g.mark);
-    if (g.mark.points || Math.max(b.w,b.h)>1) ink.commit([...ink.entries,g.mark]);
-    else ink.draw();
   } else if (g.type==="object") {
     const old=ink.entries[g.index];
     if (old.x!==g.mark.x || old.y!==g.mark.y) ink.commit(ink.entries.with(g.index,g.mark));
@@ -618,8 +664,10 @@ picker.onpointerup=e=>{
 function cancelGesture() {
   if (!gesture) return;
   area=gesture.area;
+  if (gesture.frame) cancelAnimationFrame(gesture.frame);
+  if (gesture.type==="draw") ink.finishDraft();
+  else ink.draw();
   gesture=null;
-  ink.draw();
   renderControls();
 }
 picker.onpointercancel=()=>{clearCursor();cancelGesture();};
