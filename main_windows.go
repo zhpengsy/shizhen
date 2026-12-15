@@ -6,75 +6,68 @@ import (
 	"embed"
 	"errors"
 	"image"
-	"io/fs"
+	"os"
+	"runtime"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"golang.org/x/sys/windows"
 )
 
 const appName = "拾帧"
 
 //go:generate go run ./cmd/resource
-//go:embed web assets/NOTICES.txt
+//go:embed assets
 var files embed.FS
 
-var (
-	toolsChanged = mygo.NewEvent[ToolState]("tools")
-	completed    = mygo.NewEvent[Result]("completed")
-)
-
 type Result struct {
-	Name    string `json:"name"`
-	Message string `json:"message"`
-	Warning string `json:"warning"`
-	Error   string `json:"error"`
+	Name    string
+	Message string
+	Warning string
+	Error   string
 }
 
 type ToolState struct {
-	Stage      string         `json:"stage"`
-	Kind       string         `json:"kind"`
-	GIF        bool           `json:"gif,omitempty"`
-	Seconds    int            `json:"seconds"`
-	Width      int            `json:"width"`
-	Height     int            `json:"height"`
-	Screens    []PickerScreen `json:"screens,omitempty"`
-	Windows    []PickerRect   `json:"windows,omitempty"`
-	Cursor     *PickerPoint   `json:"cursor,omitempty"`
-	Paused     bool           `json:"paused"`
-	StopKey    string         `json:"stopKey"`
-	PauseKey   string         `json:"pauseKey"`
-	Picker     int            `json:"picker"`
-	Full       bool           `json:"full"`
-	Existing   bool           `json:"existing"`
-	Copy       bool           `json:"copy"`
-	ScrollPick bool           `json:"scrollPick"`
-	Long       bool           `json:"long"`
-	Hint       string         `json:"hint"`
-	Warning    bool           `json:"warning"`
-	AutoScroll bool           `json:"autoScroll"`
-	ScrollFull bool           `json:"scrollFull"`
-}
-
-type State struct {
-	Options       Options           `json:"options"`
-	Folder        string            `json:"folder"`
-	Keys          map[string]string `json:"keys"`
-	Shortcuts     map[string]string `json:"shortcuts"`
-	Defaults      map[string]string `json:"defaults"`
-	TrayAvailable bool              `json:"trayAvailable"`
-	OpenAtLogin   bool              `json:"openAtLogin"`
+	Stage      string
+	Kind       string
+	GIF        bool
+	Seconds    int
+	Width      int
+	Height     int
+	Screens    []PickerScreen
+	Windows    []PickerRect
+	Cursor     *PickerPoint
+	Paused     bool
+	StopKey    string
+	PauseKey   string
+	Picker     int
+	Full       bool
+	Existing   bool
+	Copy       bool
+	ScrollPick bool
+	Long       bool
+	Hint       string
+	Warning    bool
+	AutoScroll bool
+	ScrollFull bool
 }
 
 type Studio struct {
-	main, tools *mygo.Window
-	tray        *mygo.Tray
-	editingKey  atomic.Bool
-	settings    string
-	ready       chan struct{}
-	once        sync.Once
+	main, tools   *mygo.Window
+	tray          *mygo.Tray
+	editingKey    atomic.Bool
+	settings      string
+	desk          *dashboard
+	bar           *ui.Signal[*ToolState]
+	pickerWindow  *mygo.Window
+	idleTimer     *time.Timer
+	lastBounds    mygo.Rectangle
+	lastMaximized bool
+	report        func(workerEvent)
 
 	// Never call a MyGo window method under this mutex. A shortcut or
 	// OnClose callback on the main thread may be waiting for the same lock.
@@ -83,7 +76,6 @@ type Studio struct {
 	keys       map[string]string
 	job        *job
 	quitting   bool
-	frozen     []byte
 	nextPicker int
 }
 
@@ -91,8 +83,9 @@ type job struct {
 	ctx          context.Context
 	stop         context.CancelFunc
 	toggle       chan struct{}
+	focus        chan struct{}
+	cursor       mygo.Point
 	selection    chan selection
-	prepared     chan bool
 	finishScroll chan struct{}
 	scrolling    atomic.Bool
 	allowScroll  bool
@@ -110,6 +103,9 @@ type job struct {
 }
 
 func main() {
+	if runHelper((*Studio).capture) {
+		return
+	}
 	if err := launch(); err != nil {
 		title, _ := windows.UTF16PtrFromString(appName)
 		msg, _ := windows.UTF16PtrFromString("无法启动拾帧。\n" + err.Error())
@@ -122,65 +118,78 @@ func launch() error {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return nil
 	}
-	if !mygo.WebViewAvailable() {
-		return errors.New("请先安装 Microsoft Edge WebView2 运行时。")
-	}
 	cfg, path, err := loadConfig()
 	if err != nil {
 		return err
 	}
-	web, err := fs.Sub(files, "web")
-	if err != nil {
-		return err
-	}
-	mygo.SetFrontend(web)
-	s := &Studio{cfg: cfg, settings: path, ready: make(chan struct{})}
-	mygo.Protocol.HandleFunc("captures", s.serve)
-	mygo.Bind(s)
+	s := &Studio{cfg: cfg, settings: path}
 	mygo.App.WhenReady(s.setup)
 	return mygo.App.Run()
 }
 
+// Pick the renderer once, before MyGo mounts any native views. The
+// process-local override never changes a Windows or user setting.
 func (s *Studio) setup() {
+	if _, specified := os.LookupEnv("MYGO_GPU"); !specified && !s.cfg.Options.GPU {
+		_ = os.Setenv("MYGO_GPU", "0")
+	}
 	mygo.Theme.SetSource(mygo.ThemeLight)
-	s.main = mygo.NewWindow(mygo.WindowOptions{
-		Title: appName, Width: 824, Height: 578, MinWidth: 680, MinHeight: 510,
-		TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 48, HideWindowButtons: true,
-		BackgroundColor: "#ffffff", Hidden: true,
-	})
-	s.tools = mygo.NewWindow(mygo.WindowOptions{
-		Title: appName + " · 捕获", Width: 260, Height: 52, Frameless: true, Hidden: true,
-		DisableResize: true, DisableMaximize: true, DisableMinimize: true, AlwaysOnTop: true,
-		DisableShadow: true, SkipTaskbar: true, Transparent: true,
-	})
-	icon, _ := files.ReadFile("web/icon.png")
-	_ = s.main.SetIcon(icon)
-	_ = s.tools.SetIcon(icon)
+	s.desk = newDashboard(s)
+	s.bar = ui.NewSignal(&ToolState{})
+	// Closing the last native surface should leave the tray and shortcuts live.
+	mygo.App.OnWindowAllClosed(func() {})
+	icon, _ := files.ReadFile("assets/icon.png")
 	s.bindShortcuts(mygo.GlobalShortcut)
 	s.installTray(icon)
-	s.tools.Page().SetMemoryTarget(mygo.MemoryLow)
-	s.main.OnClose(s.closeMain)
-	s.tools.OnClose(s.closeTools)
 	mygo.App.OnBeforeQuit(s.beforeQuit)
 	mygo.App.OnWillQuit(s.cleanup)
 	mygo.App.OnSecondInstance(func(_ []string, _ string) { s.activate(false) })
 	mygo.App.OnNotificationClick(func(_ string) { s.activate(false) })
 	mygo.Screen.OnDisplaysChanged(func() {
+		s.lastBounds = mygo.Rectangle{}
+		s.lastMaximized = false
 		if j := s.active(); j != nil {
 			j.stop()
 		}
 	})
-	if s.tray != nil && mygo.App.WasOpenedAtLogin() {
-		s.main.OnReadyToShow(func() {
-			if !s.main.IsVisible() {
-				s.sleepMain()
-			}
-		})
-	} else {
-		s.main.OnReadyToShow(s.main.Show)
+	if s.tray == nil || !mygo.App.WasOpenedAtLogin() {
+		s.ensureMain()
+		s.desk.open(false)
+		s.main.Show()
 	}
-	s.tools.Page().LoadURL("/tools.html")
-	s.main.Page().LoadURL("/")
+}
+
+// These windows own renderers even when hidden. Only create a surface
+// when a user action needs it. All window pointers change on the UI thread.
+func (s *Studio) ensureMain() {
+	if s.main != nil {
+		return
+	}
+	s.main = mygo.NewWindow(mygo.WindowOptions{
+		Title: appName, Width: 824, Height: 578, MinWidth: 680, MinHeight: 510,
+		TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 48, HideWindowButtons: true,
+		BackgroundColor: "#ffffff", Hidden: true, Content: ui.View(s.desk.view),
+	})
+	icon, _ := files.ReadFile("assets/icon.png")
+	_ = s.main.SetIcon(icon)
+	s.main.OnClose(s.closeMain)
+	if s.lastBounds.Width > 0 {
+		s.main.SetBounds(s.lastBounds)
+	}
+}
+
+func (s *Studio) ensureTools() {
+	if s.tools != nil {
+		return
+	}
+	s.tools = mygo.NewWindow(mygo.WindowOptions{
+		Title: appName + " · 捕获", Width: 260, Height: 52, Frameless: true, Hidden: true,
+		DisableResize: true, DisableMaximize: true, DisableMinimize: true, AlwaysOnTop: true,
+		DisableShadow: true, SkipTaskbar: true, BackgroundColor: "#17243D", Content: ui.View(s.controlView),
+	})
+	icon, _ := files.ReadFile("assets/icon.png")
+	_ = s.tools.SetIcon(icon)
+	s.tools.OnClose(s.closeTools)
 }
 
 func (s *Studio) shortcut(kind string) {
@@ -199,47 +208,23 @@ func (s *Studio) shortcut(kind string) {
 }
 
 func (s *Studio) showMain() {
-	s.main.Page().Resume()
-	s.main.Page().SetMemoryTarget(mygo.MemoryNormal)
+	s.ensureMain()
 	if s.main.IsMinimized() {
 		s.main.Restore()
 	}
 	s.main.Show()
+	if s.lastMaximized {
+		s.main.Maximize()
+		s.lastMaximized = false
+	}
 	s.main.Focus()
 }
 
-func (s *Studio) State() State {
-	s.mu.Lock()
-	c, keys := s.cfg, s.keys
-	s.mu.Unlock()
-	out := State{Folder: c.Folder, Options: c.Options, Keys: keys, Shortcuts: c.Shortcuts}
-	out.TrayAvailable = s.tray != nil
-	out.OpenAtLogin = mygo.App.OpenAtLogin()
-	out.Defaults = make(map[string]string, len(shortcuts))
-	for _, spec := range shortcuts {
-		out.Defaults[spec.action] = spec.primary
-	}
-	return out
-}
 func (s *Studio) Notices() string {
 	data, _ := files.ReadFile("assets/NOTICES.txt")
 	return string(data)
 }
 
-func (s *Studio) ToolsReady() { s.once.Do(func() { close(s.ready) }) }
-
-// The editor decodes the new image while the native window stays hidden.
-// Ignore callbacks from a previous picker, including a long shot's first pass.
-func (s *Studio) PickerReady(id int, ok bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if j := s.job; j != nil && id != 0 && j.picker == id && j.prepared != nil {
-		select {
-		case j.prepared <- ok:
-		default:
-		}
-	}
-}
 func (s *Studio) active() *job {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -294,22 +279,11 @@ func (s *Studio) start(kind, source string) error {
 	if kind != "shot" && kind != "video" {
 		return errors.New("无效的捕获模式")
 	}
-	area := c.Options.ShotArea
-	if kind == "video" {
-		area = c.Options.VideoArea
-	}
-	layout, err := desktopLayout(source == "" && area != "full")
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	j := &job{ctx: ctx, stop: cancel, source: source, selection: make(chan selection, 1), toggle: make(chan struct{}, 1),
-		finishScroll: make(chan struct{}, 1),
-		kind:         kind, config: c, layout: layout, screen: layout.screens[0]}
+	j := newJob(kind, source, c, mygo.Screen.CursorScreenPoint())
 	s.mu.Lock()
 	if s.job != nil || s.quitting {
 		s.mu.Unlock()
-		cancel()
+		j.stop()
 		return errors.New("请先完成当前截图或录屏")
 	}
 	j.keys = s.keys
@@ -319,34 +293,96 @@ func (s *Studio) start(kind, source string) error {
 	return nil
 }
 
+func newJob(kind, source string, c config, cursor mygo.Point) *job {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &job{ctx: ctx, stop: cancel, source: source, kind: kind, config: c, cursor: cursor,
+		selection: make(chan selection, 1), toggle: make(chan struct{}, 1), focus: make(chan struct{}, 1), finishScroll: make(chan struct{}, 1)}
+}
+
 func (s *Studio) run(j *job) {
 	defer j.stop()
 	var previous mainVisibility
-	mygo.RunOnMain(func() { previous = s.beginCapture() })
-	var out Result
-	var err error
-	select {
-	case <-s.ready:
-		// A tray shortcut has no main window to wait for.
-		if previous != inTray && previous != minimized {
-			err = wait(j.ctx, 150*time.Millisecond)
+	mygo.RunOnMain(func() {
+		previous = s.beginCapture()
+		// A new screenshot always goes back to the tray. Drop the hidden
+		// dashboard before the full-desktop renderer needs the memory.
+		if s.tray != nil && previous != minimized && j.kind == "shot" && j.source == "" && s.main != nil {
+			s.stowMain()
+			s.unloadMain()
 		}
-		if err == nil && j.ctx.Err() == nil {
-			out, err = s.capture(j)
+	})
+	var ready time.Time
+	if previous != inTray && previous != minimized {
+		ready = time.Now().Add(110 * time.Millisecond)
+	}
+	out := s.executeCapture(j, ready, (*Studio).capture)
+	mygo.RunOnMain(func() {
+		if s.tools != nil {
+			s.tools.Destroy()
+			s.tools = nil
 		}
-	case <-time.After(5 * time.Second):
-		err = errors.New("控制窗口加载超时，请重新启动拾帧")
-	case <-j.ctx.Done():
+		s.finishCapture(previous, out)
+	})
+}
+
+type captureFunc func(*Studio, *job) (Result, error)
+
+func (s *Studio) executeCapture(j *job, ready time.Time, local captureFunc) Result {
+	if j.ctx.Err() != nil {
+		return Result{}
 	}
-	s.tools.Hide()
-	if j.kind == "video" {
-		s.tools.SetContentProtection(false)
+	// GPU drivers and Media Foundation can keep large native allocations
+	// for the process lifetime. Leave CPU-only snapshots in the tray.
+	if os.Getenv("MYGO_GPU") != "0" || j.kind == "video" && !j.isGIF() {
+		if out, started := s.runCaptureWorker(j, ready); started {
+			return out
+		}
 	}
-	_ = toolsChanged.Emit(s.tools, ToolState{Stage: "hidden"})
+	out := s.performCapture(j, ready, local)
+	// Reuse the previous frame's storage if another hotkey arrives
+	// before the idle timer can return the pages to Windows.
+	runtime.GC()
+	return out
+}
+
+func (s *Studio) performCapture(j *job, ready time.Time, capture captureFunc) Result {
+	if delay := time.Until(ready); delay > 0 {
+		if wait(j.ctx, delay) != nil {
+			return Result{}
+		}
+	}
+	if j.ctx.Err() != nil {
+		return Result{}
+	}
+	out, err := capture(s, j)
 	if err != nil && !errors.Is(err, context.Canceled) {
 		out.Error = err.Error()
 	}
-	mygo.RunOnMain(func() { s.finishCapture(previous, out) })
+	return out
+}
+
+// Screenshot buffers and large encodes can otherwise remain resident on
+// the Go heap between captures. Coalesce bursts and skip active sessions.
+func (s *Studio) releaseWhenIdle() {
+	if s.idleTimer != nil {
+		s.idleTimer.Stop()
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(1200*time.Millisecond, func() {
+		release := false
+		mygo.RunOnMain(func() {
+			if timer != s.idleTimer || s.active() != nil || s.quitting {
+				return
+			}
+			s.idleTimer = nil
+			s.unloadMain()
+			release = true
+		})
+		if release {
+			debug.FreeOSMemory()
+		}
+	})
+	s.idleTimer = timer
 }
 
 func wait(ctx context.Context, d time.Duration) error {

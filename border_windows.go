@@ -48,7 +48,7 @@ func borderRects(r, screen image.Rectangle, scale float64) [4]image.Rectangle {
 	}
 }
 
-// Four narrow native windows need no full-screen WebView or per-frame
+// Four narrow native windows need no full-screen overlay or per-frame
 // painting. MyGo owns their message loop. Only one job can run at a time.
 type recordingBorder struct {
 	module windows.Handle

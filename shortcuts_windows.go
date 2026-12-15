@@ -24,8 +24,6 @@ var shortcuts = []shortcutSpec{
 	{"pause", "暂停或继续录屏", "Ctrl+Alt+P", "Ctrl+Shift+F9"},
 }
 
-var shortcutPressed = mygo.NewEvent[string]("shortcutPressed")
-
 type shortcutRegistry interface {
 	Register(string, func()) error
 	Unregister(string)
@@ -60,15 +58,15 @@ func validateShortcut(key string) error {
 	return nil
 }
 
-// Registered hotkeys don't produce a normal WebView keydown on Windows.
+// Registered hotkeys don't produce a normal keydown on Windows.
 // Route them to the focused shortcut editor instead of launching a capture.
 func (s *Studio) ShortcutEditor(open bool) {
 	s.editingKey.Store(open)
 }
 
 func (s *Studio) pressed(action, key string) {
-	if s.editingKey.Load() && s.main.IsFocused() {
-		_ = shortcutPressed.Emit(s.main, key)
+	if s.editingKey.Load() && s.main != nil && s.main.IsFocused() {
+		s.desk.setKey(key)
 		return
 	}
 	if action == "pause" {
@@ -172,7 +170,7 @@ func (s *Studio) changeShortcut(reg shortcutRegistry, spec shortcutSpec, prefere
 	}
 	err = s.saveLocked(cfg)
 	if err == nil {
-		// Existing State responses and in-flight jobs retain their snapshot.
+		// Active views and in-flight jobs retain their snapshot.
 		keys := maps.Clone(s.keys)
 		keys[spec.action] = next
 		s.keys = keys

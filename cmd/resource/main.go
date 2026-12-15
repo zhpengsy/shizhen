@@ -49,7 +49,7 @@ func iconImage() image.Image {
 
 func main() {
 	logo := iconImage()
-	f, err := os.Create("web/icon.png")
+	f, err := os.Create("assets/icon.png")
 	check(err)
 	check(png.Encode(f, logo))
 	check(f.Close())
@@ -64,9 +64,9 @@ func main() {
 	vi := version.Info{}
 	check(vi.Set(0x804, version.ProductName, "拾帧"))
 	check(vi.Set(0x804, version.FileDescription, "拾帧 · 截图与录屏"))
-	check(vi.Set(0x804, version.OriginalFilename, "拾帧.exe"))
-	vi.SetFileVersion("1.8.0")
-	vi.SetProductVersion("1.8.0")
+	check(vi.Set(0x804, version.OriginalFilename, "拾帧-原生版.exe"))
+	vi.SetFileVersion("2.0.1")
+	vi.SetProductVersion("2.0.1")
 	rs.SetVersionInfo(vi)
 	out, err := os.Create("resources_windows_amd64.syso")
 	check(err)

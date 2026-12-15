@@ -1,6 +1,13 @@
-# 拾帧 1.8.0
+# 拾帧 2.0.1 · Windows 原生版
 
-Windows 11 x64 截图、录屏工具，使用 [MyGo](https://mygo.run/zh/docs) 和 Go 编写。双击 `dist\拾帧.exe` 即可运行。界面和图标都在程序里，运行时无需安装 Go、Node.js 或 FFmpeg。
+Windows 11 x64 截图、录屏工具，使用 [MyGo](https://mygo.run/zh/docs) 和 Go 编写。双击 `dist\拾帧-原生版.exe` 即可运行。主窗口、截图编辑器、录制控制条和媒体预览都使用 MyGo 原生 UI。程序不加载 WebView2，不需要安装 Go、Node.js 或 FFmpeg。
+
+## 切换到原生版
+
+1. 如果 1.8.0 已经常驻后台，先右键托盘图标，选择“退出拾帧”。只关主窗口会让旧版继续占用快捷键。
+2. 打开 `dist\拾帧-原生版.exe`。原生版沿用当前用户的保存目录、截图选项和快捷键。旧版程序可保留，切换时先退出正在运行的版本。
+3. 程序默认使用低内存模式。若更看重高分屏或多屏上的涂抹流畅度，可以在设置里打开 **GPU 加速**，从托盘退出后重新启动。这个选项只影响界面绘制。MP4 继续使用系统媒体组件。
+4. 如需更换登录时启动的版本，把原生版放在固定位置，再在原生版的设置中开启登录启动。
 
 ## 常驻后台
 
@@ -11,15 +18,17 @@ Windows 11 x64 截图、录屏工具，使用 [MyGo](https://mygo.run/zh/docs) �
 - **打开窗口**　单击任务栏右下角的拾帧图标，或再次双击程序。图标可能藏在时钟旁的上箭头里。
 - **从托盘操作**　右键点击图标可以截图、开始录屏、打开保存目录或进入设置。录屏时菜单会提供暂停、继续和停止保存。悬停在图标上可以查看当前状态和快捷键。
 - **登录时启动**　在“设置 → 后台运行”里打开“登录 Windows 时在后台启动”。此选项默认关闭，开启后再次登录会直接进入托盘。移动程序位置后需要重新开启。
-- **彻底退出**　右键点击托盘图标选择“退出拾帧”，或使用设置底部的“退出拾帧”。录屏时选择“停止录制并退出”会先保存视频。希望关闭主窗口直接退出时，可以关闭“关闭主窗口后留在系统托盘”。
+- **彻底退出**　右键点击托盘图标选择“退出拾帧”，或使用设置底部的“退出拾帧”。录屏时选择“停止录制并退出”会先保存视频。希望关闭主窗口直接退出时，可以关闭“关闭时隐藏到托盘”。
 
 后台常驻时不会自动截图或录屏。录屏控制条或选区窗口中的 `Alt + F4` 只结束当前操作。
+
+静默启动时只加载托盘和快捷键。关闭主窗口约 1.2 秒后，拾帧会释放隐藏窗口和缩略图，重新打开时再创建窗口。使用 GPU 框选、录制 MP4 或生成视频缩略图时，任务管理器里会暂时多出同名进程。它们使用同一个 exe，操作完成后自动退出，保留托盘进程。纯软件模式下的普通截图和 GIF 录制直接在主进程执行。
 
 ## 多屏幕使用
 
 截图、长截图和区域录屏都可以直接在任意屏幕上拖框。即使从主屏点击开始，也可以移到副屏框选。选区跨越屏幕时，工具栏会留在选区占用面积较大的那一屏。工具栏和调色板会自动避开 Windows 任务栏，截图范围不受影响。屏幕上下错开时，跨屏矩形里没有屏幕覆盖的地方可能会留黑。
 
-选择“全屏”时，拾帧使用启动捕获那一刻鼠标所在的屏幕。截图或长截图框选时，屏幕顶部可直接拖动框选。把鼠标移到目标屏幕后按 `Ctrl + A` 可选中整屏，按 `Esc` 或单击右键可取消。录屏框选时也可以点击顶部的“全屏”按钮。
+选择“全屏”时，拾帧使用启动捕获那一刻鼠标所在的屏幕。截图或长截图框选时，屏幕顶部可直接拖动框选。把鼠标移到目标屏幕后按 `Ctrl + A` 可选中整屏，按 `Esc` 或单击右键可取消。录屏框选后也可以点击工具栏里的全屏图标。
 
 ## 滚动截长图
 
@@ -77,7 +86,7 @@ Windows 11 x64 截图、录屏工具，使用 [MyGo](https://mygo.run/zh/docs) �
 
 字母、数字、方向键等需要配合 Ctrl 或 Alt 使用。F1 至 F11、F13 至 F24 和 PrtSc 可以单独使用。Windows [保留了 F12](https://learn.microsoft.com/zh-cn/windows/win32/api/winuser/nf-winuser-registerhotkey)，实际可用组合以系统注册结果为准。
 
-保存时如果按键冲突，原来的快捷键会继续生效。启动时如果自定义组合暂时被占用，设置页会标出“已占用”。释放该组合后可重新保存，或换一个组合。
+保存时如果按键冲突，原来的快捷键会继续生效。启动时如果自定义组合暂时被占用，设置页会标出“未注册”。释放该组合后可重新保存，或换一个组合。
 
 应用打开、最小化或隐藏在托盘时都能用全局快捷键。使用默认设置时，首选组合被占用会自动尝试备用组合。
 
@@ -95,62 +104,73 @@ Windows 11 x64 截图、录屏工具，使用 [MyGo](https://mygo.run/zh/docs) �
 - 录制区域最小为 64 × 64 像素，奇数宽高会裁去最右一列或最下一行。画面繁忙或分辨率较高时实际帧率可能低于目标值。
 - 结束录屏后请等待保存完成再退出。强制结束进程可能导致正在写入的文件无法播放。
 - MP4 使用 H.264 视频和 AAC 音频，可选 15、24 或 30 FPS。默认静音，系统声音和麦克风一次选一个。声音不可用时，请检查系统默认音频设备及麦克风权限，或切回静音。无法编码时可尝试缩小录制区域。
-- 程序使用系统的 WebView2 运行时和 Media Foundation。精简版 Windows 或 N 版缺少组件时，按启动或录制时的提示补齐组件。锁屏、受保护的视频或某些独占全屏应用可能无法捕获。
+- MP4 录制和预览使用 Windows Media Foundation。精简版 Windows 或 N 版可能需要补齐媒体组件。锁屏、受保护的视频或某些独占全屏应用可能无法捕获。
 
 ## 开发和构建
 
-开发环境为 Windows 11 x64、Go 1.27.3。`go.mod` 锁定 MyGo `v1.0.0-beta.13`。在项目根目录用 PowerShell 执行以下命令。
+在 Windows 11 x64 上使用 Go 1.27.3 和 MyGo `v1.0.0-beta.13`。构建标签 `mygo_nowebview` 排除 WebView2 后端。以下命令在项目根目录执行。
 
 ```powershell
 go generate .
-go run .
+go test -tags mygo_nowebview ./...
+go vet -tags mygo_nowebview ./...
+go build -tags mygo_nowebview -trimpath -ldflags "-s -w -H=windowsgui" -o ".\dist\拾帧-原生版.exe" .
 ```
 
-`go generate .` 生成图标与 Windows 资源，首次构建或修改图标时运行一次即可。Web 界面在 `web` 目录中，Go 通过 `embed` 直接嵌入，无单独的前端构建步骤。
+`go generate .` 生成图标和 Windows 版本资源。开发时可用 `go run -tags mygo_nowebview .` 启动。进程环境变量 `MYGO_GPU` 已指定时优先于界面设置，`0` 使用软件渲染，`1` 启用系统支持的硬件渲染。
+
+普通测试用合成图片和离屏界面验证窗口吸附、缩放、标注导出、滚动拼接和 GIF。以下是可选的系统测试。
 
 ```powershell
-go test ./...
-go vet ./...
-go build -trimpath -ldflags "-s -w -H=windowsgui" -o ".\dist\拾帧.exe" .
-```
-
-普通单元测试不访问桌面或音频设备。完整验证时可以分别启用以下测试。
-
-```powershell
-# 使用合成图案和合成测试音验证系统 H.264 / AAC 编码器
+# 使用合成图案和测试音验证系统 H.264 / AAC 编码，并向自有的隐藏测试窗口发送滚轮消息
 $env:SHIZHEN_MEDIA_TEST = '1'
-go test -count=1 -run TestMediaFoundation ./internal/capture
-Remove-Item Env:\SHIZHEN_MEDIA_TEST
-
-# 使用 WebView2 渲染带固定页眉、页脚的本地测试页，验证滚动拼接
-$env:SHIZHEN_PAGE_TEST = '1'
-go test -count=1 -run TestScrollWebPage ./internal/capture
-# 可选，用自己的透明小测试窗口验证 WebView2 对滚轮消息的响应
 $env:SHIZHEN_WHEEL_TEST = '1'
-go test -count=1 -run TestWheelWebView ./internal/capture
+go test -tags mygo_nowebview -count=1 ./internal/capture
+Remove-Item Env:\SHIZHEN_MEDIA_TEST
 Remove-Item Env:\SHIZHEN_WHEEL_TEST
-Remove-Item Env:\SHIZHEN_PAGE_TEST
 
-# 读取窗口位置并在隐藏的 WebView2 中验证悬停吸附、预览清晰度、快捷键、截图编辑、长图、导出和录制选区
-$env:SHIZHEN_WEB_TEST = '1'
-go test -count=1 -run TestWebView .
+# 枚举窗口位置，在隐藏窗口中验证原生界面和媒体预览
+$env:SHIZHEN_NATIVE_TEST = '1'
+go test -tags mygo_nowebview -count=1 -run '^Test(Native(Window|WindowScan|Gallery)|CaptureWorkerControls)$' .
 
-# 临时创建托盘图标，测试关闭、休眠、唤回和设置，模拟登录启动时不修改 Windows 启动项
+# 临时创建测试托盘图标，验证唤回和登录静默启动，不修改 Windows 启动项
 $env:SHIZHEN_TRAY_TEST = '1'
-go test -count=1 -run TestWebViewTray .
-go test -count=1 -run TestLoginToTray . -args --mygo-opened-at-login
+go test -tags mygo_nowebview -count=1 -run '^TestNativeTray$' .
+go test -tags mygo_nowebview -count=1 -run '^TestLoginToTray$' . -args --mygo-opened-at-login
 Remove-Item Env:\SHIZHEN_TRAY_TEST
-Remove-Item Env:\SHIZHEN_WEB_TEST
 
-# 在桌面显示一小块测试图，检查边框位置、颜色、鼠标穿透和录制排除
+# 使用合成素材和本机多屏尺寸，测量私有工作集及笔迹帧耗时
+$env:SHIZHEN_TEST_DIR = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid()))).FullName
+$env:SHIZHEN_MEDIA_TEST = '1'
+go test -tags mygo_nowebview -count=1 -run '^TestMediaFoundation$' ./internal/capture
+Remove-Item Env:\SHIZHEN_MEDIA_TEST
+$env:SHIZHEN_PROFILE = '1'
+foreach ($gpu in '0', '1') {
+    $env:SHIZHEN_PROFILE_GPU = $gpu
+    go test -tags mygo_nowebview -count=1 -v -run '^TestNativeProfile$' . -args --mygo-opened-at-login
+}
+Remove-Item -LiteralPath (Join-Path $env:SHIZHEN_TEST_DIR 'pattern.mp4')
+Remove-Item -LiteralPath $env:SHIZHEN_TEST_DIR
+Remove-Item Env:\SHIZHEN_TEST_DIR, Env:\SHIZHEN_PROFILE_GPU
+Remove-Item Env:\SHIZHEN_PROFILE
+Remove-Item Env:\SHIZHEN_NATIVE_TEST
+
+# 以下两项会使用真实桌面，分别验证边框与主屏左上角 320 × 180 的录制
 $env:SHIZHEN_BORDER_TEST = '1'
-go test -count=1 -run TestDesktopBorder .
+go test -tags mygo_nowebview -count=1 -run TestDesktopBorder .
 Remove-Item Env:\SHIZHEN_BORDER_TEST
-
-# 在可交互桌面上临时采集主屏左上角 320 × 180 区域，测试结束自动清理
 $env:SHIZHEN_DESKTOP_TEST = '1'
-go test -count=1 -run TestDesktop ./internal/capture
+go test -tags mygo_nowebview -count=1 -run TestDesktop ./internal/capture
 Remove-Item Env:\SHIZHEN_DESKTOP_TEST
 ```
 
-主窗口在 `main_windows.go`，托盘菜单和后台运行在 `tray_windows.go`，使用 [MyGo 托盘接口](https://mygo.run/zh/docs/menus)和[应用生命周期接口](https://mygo.run/zh/docs/app)。快捷键在 `shortcuts_windows.go` 和 `web/shortcuts.js`，截图与录屏流程在 `session_windows.go`，录制边框在 `border_windows.go`。选区与标注由 `web/tools.js`、`web/markup.js` 和 `editor_windows.go` 处理，目录和预览接口在 `library_windows.go`。`internal/capture` 封装 GDI 取帧、Media Foundation 写入和 [MyGo 音频采集插件](https://mygo.run/zh/docs/plugins/audiocapture)。编码器接口与 NV12 转换部分改编自 MyGo 的 `plugins/render`。许可见 [第三方声明](assets/NOTICES.txt)。
+## 源码结构
+
+- `main_windows.go`、`tray_windows.go`、`shortcuts_windows.go` 管理应用生命周期、托盘和全局快捷键。
+- `worker_windows.go` 负责临时捕获进程、视频缩略图进程和托盘之间的通信。捕获使用匿名管道传递配置、操作和状态，截图像素留在捕获进程中。停止录屏会等待编码器写完文件。
+- `dashboard_windows.go`、`settings_windows.go`、`gallery_windows.go` 和 `widgets_windows.go` 实现主窗口、设置、预览与悬浮控制条。
+- `session_windows.go` 调度捕获，`desktop_windows.go` 和 `snap_windows.go` 处理多屏与窗口吸附，`border_windows.go` 显示录制边框。
+- `picker_windows.go`、`toolbar_windows.go`、`ink_windows.go`、`editor_windows.go` 直接操作截图像素。画笔和马赛克只更新触及的图块，导出不包含选框和鼠标预览。
+- `internal/capture` 封装 GDI 取帧、长图拼接、GIF、Media Foundation 和 [MyGo 音频采集](https://mygo.run/zh/docs/plugins/audiocapture)。编码器接口与 NV12 转换部分改编自 MyGo 的 `plugins/render`。
+
+许可见[第三方声明](assets/NOTICES.txt)。

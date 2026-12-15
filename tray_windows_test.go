@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 func TestTrayActions(t *testing.T) {
@@ -139,16 +140,10 @@ func TestLoginToTray(t *testing.T) {
 		Shortcuts: map[string]string{"shot": "Ctrl+Alt+Shift+F23", "video": "off", "pause": "off"},
 	}
 	mygo.RunOnMain(s.setup)
-	select {
-	case <-s.ready:
-	case <-time.After(10 * time.Second):
-		t.Fatal("tools page never became ready")
+	if s.main != nil || s.tools != nil || s.desk.page.Peek() != "sleep" {
+		t.Fatal("background launched a page")
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for !s.main.Page().IsSuspended() && time.Now().Before(deadline) {
-		time.Sleep(15 * time.Millisecond)
-	}
-	if s.tray == nil || s.main.IsVisible() || s.tools.IsVisible() || !mygo.GlobalShortcut.IsRegistered("Ctrl+Alt+Shift+F23") {
+	if s.tray == nil || !mygo.GlobalShortcut.IsRegistered("Ctrl+Alt+Shift+F23") {
 		t.Fatal("unexpected initial tray, window or shortcut state")
 	}
 	var started bool
@@ -157,21 +152,21 @@ func TestLoginToTray(t *testing.T) {
 		started = s.active() != nil
 		s.Stop() // cancel before the first frame, without reading the desktop
 	})
-	deadline = time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(3 * time.Second)
 	for s.active() != nil && time.Now().Before(deadline) {
 		time.Sleep(15 * time.Millisecond)
 	}
-	if !started || s.active() != nil || s.main.IsVisible() || s.tools.IsVisible() {
+	if !started || s.active() != nil || s.main != nil || s.tools != nil {
 		t.Fatal("shortcut and cancel did not return to tray")
 	}
 }
 
-// Exercise a real notification-area icon and WebView2. The test window is
+// Exercise a real notification-area icon and native view. The test window is
 // transparent, ignores input, has no taskbar entry, and cannot take focus.
-func TestWebViewTray(t *testing.T) {
+func TestNativeTray(t *testing.T) {
 	s := testStudio
 	if s == nil || os.Getenv("SHIZHEN_TRAY_TEST") != "1" {
-		t.Skip("set SHIZHEN_WEB_TEST and SHIZHEN_TRAY_TEST to 1 for native tray checks")
+		t.Skip("set SHIZHEN_NATIVE_TEST and SHIZHEN_TRAY_TEST to 1 for native tray checks")
 	}
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), 18*time.Second)
@@ -179,7 +174,7 @@ func TestWebViewTray(t *testing.T) {
 	s.cfg = config{Folder: dir, Options: Options{CloseToTray: true, ShotArea: "region", VideoArea: "region", Format: "png", FPS: 24, Audio: "off"}}
 	s.settings = filepath.Join(dir, "settings.json")
 	s.keys = map[string]string{"shot": "F3", "video": "F4", "pause": "F5"}
-	icon, err := files.ReadFile("web/icon.png")
+	icon, err := files.ReadFile("assets/icon.png")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,42 +183,25 @@ func TestWebViewTray(t *testing.T) {
 		t.Fatal("unable to create tray icon")
 	}
 	tray := s.tray
-	t.Cleanup(func() { tray.Destroy(); s.tray = nil })
+	t.Cleanup(func() { mygo.RunOnMain(func() { s.desk.suspend(); tray.Destroy(); s.tray = nil }) })
 	tray.SetMenu(s.trayMenu())
-	win := mygo.NewWindow(mygo.WindowOptions{Width: 824, Height: 578, Frameless: true, SkipTaskbar: true, Hidden: true, DisableFocus: true, DisableShadow: true})
-	win.SetOpacity(0)
-	win.SetIgnoreMouseEvents(true)
-	s.main = win
-	s.tools = mygo.NewWindow(mygo.WindowOptions{Hidden: true, SkipTaskbar: true, DisableFocus: true})
-	t.Cleanup(win.OnClose(s.closeMain))
-	page := win.Page()
-	loaded := make(chan struct{})
-	win.OnReadyToShow(func() { close(loaded) })
-	page.LoadURL("/")
-	select {
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	case <-loaded:
-	}
-	check := func(js string) {
-		t.Helper()
-		v, err := page.EvalContext(ctx, js)
-		if err != nil || v != "ok" {
-			t.Fatalf("tray page %v, %v", v, err)
-		}
-	}
-	check(`await refresh();return $("#closeToTray").checked && $("#close").title.includes("托盘") ? "ok" : "close behavior";`)
-	win.ShowInactive()
-	win.Close()
+	var win *mygo.Window
+	mygo.RunOnMain(func() {
+		s.desk = newDashboard(s)
+		s.desk.page.Set("home")
+		s.bar = ui.NewSignal(&ToolState{})
+		win = mygo.NewWindow(mygo.WindowOptions{Width: 824, Height: 578, Frameless: true, SkipTaskbar: true, Hidden: true, DisableFocus: true, DisableShadow: true, Content: ui.View(s.desk.view)})
+		win.SetOpacity(0)
+		win.SetIgnoreMouseEvents(true)
+		s.main = win
+		s.tools = mygo.NewWindow(mygo.WindowOptions{Hidden: true, SkipTaskbar: true, DisableFocus: true, Content: ui.View(s.controlView)})
+		t.Cleanup(win.OnClose(s.closeMain))
+		win.ShowInactive()
+		win.Close()
+	})
 	if win.IsDestroyed() || win.IsVisible() {
 		t.Fatal("close did not hide the window")
 	}
-	deadline := time.Now().Add(1800 * time.Millisecond)
-	for !page.IsSuspended() && time.Now().Before(deadline) {
-		time.Sleep(15 * time.Millisecond)
-	}
-	t.Logf("hidden main page suspended = %v", page.IsSuspended())
-
 	var previous mainVisibility
 	mygo.RunOnMain(func() { previous = s.beginCapture() })
 	if previous != inTray {
@@ -238,26 +216,22 @@ func TestWebViewTray(t *testing.T) {
 		t.Fatal("background capture raised the main window")
 	}
 	mygo.RunOnMain(func() { s.activate(true) })
-	if !win.IsVisible() || page.IsSuspended() {
-		t.Fatal("failed to wake the tray window")
+	if !win.IsVisible() {
+		t.Fatal("failed to wake tray window")
 	}
-	check(`
-		for(let i=0;i<30 && (!$("#preferences").open || items.length!==1);i++) await new Promise(r=>setTimeout(r,30));
-		if(!$("#preferences").open || items.length!==1) return "missing settings or capture";
-		if($("#preferences").scrollWidth>$("#preferences").clientWidth) return "settings overflow";
-		$("#closeToTray").click();
-		await saving;
-		return $("#close").title==="退出拾帧" ? "ok" : "did not toggle";
-	`)
-	if s.config().Options.CloseToTray {
-		t.Fatal("close preference was not saved")
-	}
-	check(`
-		$("#closeToTray").click();
-		await saving;
-		$("#preferences").close();
-		return "ok";
-	`)
+	mygo.RunOnMain(func() {
+		if s.desk.page.Peek() != "settings" {
+			t.Error("settings did not open")
+		}
+		o := s.config().Options
+		o.CloseToTray = false
+		s.desk.save(o)
+		if s.config().Options.CloseToTray {
+			t.Error("close preference not saved")
+		}
+		o.CloseToTray = true
+		s.desk.save(o)
+	})
 	// A global shortcut may run while the main window is behind another
 	// application. The Start button also needs to recover on a manual reopen.
 	for _, tc := range []struct {
@@ -269,7 +243,6 @@ func TestWebViewTray(t *testing.T) {
 		{foreground, "scroll", out},
 		{foreground, "full", Result{}}, // Esc
 	} {
-		check(`$("#start").disabled=true;return "ok"`)
 		mygo.RunOnMain(func() {
 			s.mu.Lock()
 			s.job = &job{ctx: ctx, kind: "shot", config: config{Options: Options{ShotArea: tc.area}}}
@@ -283,10 +256,11 @@ func TestWebViewTray(t *testing.T) {
 			t.Fatalf("screenshot %s raised a window or left a job running", tc.area)
 		}
 		mygo.RunOnMain(func() { s.activate(false) })
-		check(`
-			for(let i=0;i<30 && $("#start").disabled;i++) await new Promise(r=>setTimeout(r,30));
-			return !$("#start").disabled && $("#toast").hidden ? "ok" : "stale result on reopen";
-		`)
+		mygo.RunOnMain(func() {
+			if s.desk.page.Peek() != "home" || s.desk.toast.Peek() != "" {
+				t.Error("stale result on reopen")
+			}
+		})
 	}
 	for _, j := range []*job{{ctx: ctx, kind: "video"}, {ctx: ctx, kind: "shot", source: out.Name}} {
 		mygo.RunOnMain(func() {

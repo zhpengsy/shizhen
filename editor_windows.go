@@ -1,32 +1,29 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"image"
 	"image/draw"
-	"image/png"
 
 	"jietuluping/internal/capture"
 )
 
 // Choice uses pixels of the frozen bitmap, independent of Windows scaling.
-// Ink is a transparent PNG covering exactly the selected area. The original
-// screenshot never makes a round trip through the canvas or the IPC bridge.
+// Edited holds the final crop only when annotations were applied.
 type Choice struct {
-	Picker int    `json:"picker"`
-	Action string `json:"action"`
-	X      int    `json:"x"`
-	Y      int    `json:"y"`
-	W      int    `json:"w"`
-	H      int    `json:"h"`
-	Ink    []byte `json:"ink"`
+	Picker int
+	Action string
+	X      int
+	Y      int
+	W      int
+	H      int
+	Edited *image.RGBA
 }
 
 type selection struct {
 	rect   image.Rectangle
 	action string
-	ink    image.Image
+	edited *image.RGBA
 }
 
 func (c Choice) validate(kind string, size image.Point) (selection, error) {
@@ -35,7 +32,7 @@ func (c Choice) validate(kind string, size image.Point) (selection, error) {
 	}
 	p := selection{rect: image.Rect(c.X, c.Y, c.X+c.W, c.Y+c.H), action: c.Action}
 	if kind == "video" {
-		if c.Action != "record" || len(c.Ink) > 0 {
+		if c.Action != "record" || c.Edited != nil {
 			return selection{}, errors.New("请选择录制区域")
 		}
 		r, err := capture.VideoRect(p.rect)
@@ -43,7 +40,7 @@ func (c Choice) validate(kind string, size image.Point) (selection, error) {
 		return p, err
 	}
 	if c.Action == "scroll" {
-		if len(c.Ink) != 0 {
+		if c.Edited != nil {
 			return selection{}, errors.New("请先截长图，拼接完成后再添加标注")
 		}
 		return p, capture.CheckScrollSize(p.rect.Size())
@@ -51,17 +48,10 @@ func (c Choice) validate(kind string, size image.Point) (selection, error) {
 	if c.Action != "finish" && c.Action != "copy" && c.Action != "save" {
 		return selection{}, errors.New("请选择保存或复制")
 	}
-	if len(c.Ink) == 0 {
-		return p, nil
-	}
-	meta, err := png.DecodeConfig(bytes.NewReader(c.Ink))
-	if err != nil || meta.Width != c.W || meta.Height != c.H || len(c.Ink) > c.W*c.H*5+65536 {
+	if c.Edited != nil && c.Edited.Bounds() != (image.Rectangle{Max: p.rect.Size()}) {
 		return selection{}, errors.New("标注图层与选区不匹配，请重试")
 	}
-	p.ink, err = png.Decode(bytes.NewReader(c.Ink))
-	if err != nil {
-		return selection{}, errors.New("无法读取标注图层，请重试")
-	}
+	p.edited = c.Edited
 	return p, nil
 }
 
@@ -95,18 +85,20 @@ func (s *Studio) Submit(c Choice) error {
 	return nil
 }
 
-func (p selection) flatten(src image.Image) image.Image {
-	if p.ink == nil {
-		if crop, ok := src.(interface {
-			SubImage(image.Rectangle) image.Image
-		}); ok {
-			return crop.SubImage(p.rect)
-		}
+func (p selection) crop(src image.Image) image.Image {
+	if p.edited != nil {
+		return p.edited
 	}
-	dst := image.NewRGBA(image.Rectangle{Max: p.rect.Size()})
-	draw.Draw(dst, dst.Bounds(), src, p.rect.Min, draw.Src)
-	if p.ink != nil {
-		draw.Draw(dst, dst.Bounds(), p.ink, image.Point{}, draw.Over)
+	if crop, ok := src.(interface {
+		SubImage(image.Rectangle) image.Image
+	}); ok {
+		return crop.SubImage(p.rect)
 	}
+	return copyCrop(src, p.rect)
+}
+
+func copyCrop(src image.Image, area image.Rectangle) *image.RGBA {
+	dst := image.NewRGBA(image.Rectangle{Max: area.Size()})
+	draw.Draw(dst, dst.Bounds(), src, area.Min, draw.Src)
 	return dst
 }

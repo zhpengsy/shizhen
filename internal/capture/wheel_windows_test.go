@@ -9,6 +9,8 @@ import (
 	"unsafe"
 
 	"github.com/egoist/mygo"
+	st "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 	"golang.org/x/sys/windows"
 )
 
@@ -40,72 +42,47 @@ func TestNativeWheelPacket(t *testing.T) {
 	}
 }
 
-// Only direct a wheel event at a child of our own test WebView. Keep this
-// transparent non-activating test window away from the pointer.
-func TestWheelWebView(t *testing.T) {
-	if os.Getenv("SHIZHEN_PAGE_TEST") != "1" || os.Getenv("SHIZHEN_WHEEL_TEST") != "1" {
-		t.Skip("set SHIZHEN_PAGE_TEST and SHIZHEN_WHEEL_TEST to 1 to check wheel delivery")
+// Send the wheel packet directly to an input-disabled, hidden native test
+// surface. No desktop hit-testing or global input is involved.
+func TestWheelDelivery(t *testing.T) {
+	if os.Getenv("SHIZHEN_WHEEL_TEST") != "1" {
+		t.Skip("set SHIZHEN_WHEEL_TEST=1 to test wheel delivery")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	w := mygo.NewWindow(mygo.WindowOptions{Width: 160, Height: 120, AlwaysOnTop: true, DisableShadow: true, DisableResize: true, Frameless: true, Hidden: true, SkipTaskbar: true, DisableFocus: true, Transparent: true})
-	page := w.Page()
-	loaded := make(chan struct{}, 1)
-	page.OnDidFinishLoad(func() {
-		select {
-		case loaded <- struct{}{}:
-		default:
-		}
-	})
-	page.LoadHTML(`<style>html,body{margin:0;background:transparent;scrollbar-width:none}body{height:5000px}</style><body></body>`, "")
-	select {
-	case <-loaded:
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
+	received := make(chan float32, 1)
+	w := mygo.NewWindow(mygo.WindowOptions{Width: 160, Height: 120, Frameless: true, Hidden: true, SkipTaskbar: true, DisableFocus: true, Content: ui.View(func() {
+		ui.Box().Style(st.Size(st.Fill)).OnScroll(func(ev ui.ScrollEvent) bool {
+			select {
+			case received <- ev.DY:
+			default:
+			}
+			return true
+		})
+	})})
+	defer w.Destroy()
+	if _, err := w.CapturePage(); err != nil {
+		t.Fatal(err)
 	}
-	b := mygo.Screen.PrimaryDisplay().WorkArea
-	x := b.X + 25
-	if mygo.Screen.CursorScreenPoint().X-x < 250 {
-		x = b.X + b.Width - 190
-	}
-	w.SetBounds(mygo.Rectangle{X: x, Y: b.Y + b.Height/2 - 60, Width: 160, Height: 120})
-	w.ShowInactive()
-	w.SetAlwaysOnTop(true)
-	defer w.Hide()
 	var r windows.Rect
-	h := w.NativeHandle()
+	class, _ := windows.UTF16PtrFromString("MyGoSurface")
+	h, _, _ := user32.NewProc("FindWindowExW").Call(w.NativeHandle(), 0, uintptr(unsafe.Pointer(class)), 0)
+	if h == 0 {
+		t.Fatal("missing native surface")
+	}
 	if ok, _, err := user32.NewProc("GetWindowRect").Call(h, uintptr(unsafe.Pointer(&r))); ok == 0 {
 		t.Fatal(err)
 	}
-	mx, my := int((r.Left+r.Right)/2), int((r.Top+r.Bottom)/2)
-	// A new host may be hit-testable before its page has rendered.
-	var hit, root uintptr
-	for i := 0; i < 30; i++ {
-		time.Sleep(60 * time.Millisecond)
-		hit, _, _ = windowFromPoint.Call(uintptr(uint32(mx)) | uintptr(uint32(my))<<32)
-		root, _, _ = getAncestor.Call(hit, 2)
-		if root == h && hit != h {
-			break
+
+	if !wheelDown(h, int((r.Left+r.Right)/2), int((r.Top+r.Bottom)/2)) {
+		t.Fatal("could not post wheel")
+	}
+	select {
+	case dy := <-received:
+		if dy <= 0 {
+			t.Errorf("unexpected distance %v", dy)
 		}
+	case <-ctx.Done():
+		t.Fatal("wheel not handled")
 	}
-	if root != h {
-		t.Skip("the test WebView is not the window under the test point; no input sent")
-	}
-	if hit == h {
-		t.Fatal("the WebView did not expose a scrollable child")
-	}
-	if !wheelDown(hit, mx, my) {
-		t.Fatal("wheel delivery failed")
-	}
-	for tick := 0; tick < 20; tick++ {
-		time.Sleep(55 * time.Millisecond)
-		pos, err := page.EvalContext(ctx, "return window.scrollY")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if pos.(float64) > 0 {
-			return
-		}
-	}
-	t.Fatal("test page did not advance")
 }

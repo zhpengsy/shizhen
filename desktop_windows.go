@@ -42,7 +42,10 @@ func pickerRect(r image.Rectangle) PickerRect {
 }
 
 func desktopLayout(span bool) (captureLayout, error) {
-	cursor := mygo.Screen.CursorScreenPoint()
+	return layoutAt(mygo.Screen.CursorScreenPoint(), span)
+}
+
+func layoutAt(cursor mygo.Point, span bool) (captureLayout, error) {
 	displays := mygo.Screen.Displays()
 	screens := make([]monitor, 0, len(displays))
 	for _, d := range displays {

@@ -8,8 +8,6 @@ import (
 	"image/color"
 	"image/draw"
 	"image/gif"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -52,14 +50,10 @@ func TestEditSavedImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mark := image.NewRGBA(image.Rect(0, 0, 60, 40))
+	mark := copyCrop(img, image.Rect(40, 20, 100, 60))
 	red := color.RGBA{R: 255, A: 255}
 	mark.Set(3, 4, red)
-	var buf bytes.Buffer
-	if err := encodeImage(&buf, mark, "png"); err != nil {
-		t.Fatal(err)
-	}
-	c := Choice{Picker: 1, X: 40, Y: 20, W: 60, H: 40, Ink: buf.Bytes(), Action: "finish"}
+	c := Choice{Picker: 1, X: 40, Y: 20, W: 60, H: 40, Edited: mark, Action: "finish"}
 	if s.Submit(c) == nil {
 		t.Fatal("stale editor accepted")
 	}
@@ -73,7 +67,10 @@ func TestEditSavedImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := <-j.selection
-	edited, err := saveScreenshot(dir, p.flatten(img), opts, true)
+	if p.crop(img) != mark {
+		t.Fatal("copied an already composited crop")
+	}
+	edited, err := saveScreenshot(dir, p.crop(img), opts, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,12 +112,9 @@ func TestPublishAndPreview(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		response := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/"+name, nil)
-		req.Header.Set("Range", "bytes=2-8")
-		s.serve(response, req)
-		if response.Code != 206 || !bytes.Equal(response.Body.Bytes(), buf.Bytes()[2:9]) {
-			t.Fatal("bad range response", response.Code)
+		thumb, err := thumbnail(filepath.Join(dir, name))
+		if err != nil || thumb.Bounds().Size() != decoded.Bounds().Size() {
+			t.Fatal("bad thumbnail", err)
 		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, "private.png"), []byte("not ours"), 0600); err != nil {
@@ -135,11 +129,7 @@ func TestPublishAndPreview(t *testing.T) {
 			t.Fatalf("unexpected access to %q", name)
 		}
 	}
-	response := httptest.NewRecorder()
-	s.serve(response, httptest.NewRequest(http.MethodGet, "/selection", nil))
-	if response.Code != 404 {
-		t.Fatal("frozen screen still available after capture")
-	}
+
 }
 
 func saveTestGIF(t *testing.T, dir string) string {
@@ -174,20 +164,21 @@ func TestGIFLibrary(t *testing.T) {
 	if s.Edit(name) == nil || s.CopyImage(name) == nil {
 		t.Fatal("GIF treated as a still image")
 	}
-	for query, kind := range map[string]string{"": "gif", "?poster=1": "png"} {
-		w := httptest.NewRecorder()
-		s.serve(w, httptest.NewRequest(http.MethodGet, "/"+name+query, nil))
-		if w.Code != 200 || w.Header().Get("Content-Type") != "image/"+kind {
-			t.Fatal(w.Code, w.Header())
-		}
-		if kind == "gif" {
-			g, err := gif.DecodeAll(w.Body)
-			if err != nil || len(g.Image) != 2 {
-				t.Fatal("animation lost", err)
-			}
-		} else if _, format, err := image.Decode(w.Body); err != nil || format != "png" {
-			t.Fatal("bad GIF poster", err)
-		}
+	path, err := s.file(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	poster, err := thumbnail(path)
+	if err != nil || poster.Bounds().Size() != image.Pt(120, 80) {
+		t.Fatal("bad GIF poster", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := gif.DecodeAll(bytes.NewReader(data))
+	if err != nil || len(g.Image) != 2 {
+		t.Fatal("animation lost", err)
 	}
 }
 

@@ -8,8 +8,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var trayAction = mygo.NewEvent[string]("trayAction")
-
 // A background capture should return to the application the user was working
 // in. Keep a minimized window on the taskbar and a hidden one in the tray.
 type mainVisibility int
@@ -93,6 +91,11 @@ func (s *Studio) trayMenu() *mygo.Menu {
 }
 
 func (s *Studio) updateTray(message string) {
+	if s.report != nil {
+		j := s.active()
+		s.report(workerEvent{Recording: j.recording.Load(), Paused: j.paused.Load(), Scrolling: j.scrolling.Load()})
+		return
+	}
 	if s.tray == nil {
 		return
 	}
@@ -128,23 +131,22 @@ func (s *Studio) updateTray(message string) {
 // Activate is shared by the tray, another launch, and a notification click.
 // Never put the main window over a recording or a full-screen selection.
 func (s *Studio) activate(settings bool) {
-	if s.active() != nil {
-		if s.tools.IsVisible() {
+	if j := s.active(); j != nil {
+		if s.pickerWindow != nil {
+			s.pickerWindow.Focus()
+		} else if s.tools != nil && s.tools.IsVisible() {
 			s.tools.Focus()
+		} else {
+			select {
+			case j.focus <- struct{}{}:
+			default:
+			}
 		}
 		return
 	}
+	s.ensureMain()
+	s.desk.open(settings)
 	s.showMain()
-	action := "show"
-	if settings {
-		action = "settings"
-	}
-	_ = trayAction.Emit(s.main, action)
-}
-
-func (s *Studio) sleepMain() {
-	s.main.Page().SetMemoryTarget(mygo.MemoryLow)
-	s.main.Page().Suspend(nil)
 }
 
 func (s *Studio) closeMain(e *mygo.CloseEvent) {
@@ -163,10 +165,27 @@ func (s *Studio) closeMain(e *mygo.CloseEvent) {
 }
 
 func (s *Studio) hideToTray() {
+	s.stowMain()
+	s.releaseWhenIdle()
+}
+
+func (s *Studio) stowMain() {
 	s.editingKey.Store(false)
-	_ = trayAction.Emit(s.main, "hide")
-	s.main.Hide()
-	s.sleepMain()
+	s.desk.suspend()
+	if s.main != nil {
+		s.lastMaximized = s.main.IsMaximized()
+		if !s.lastMaximized && !s.main.IsMinimized() {
+			s.lastBounds = s.main.Bounds()
+		}
+		s.main.Hide()
+	}
+}
+
+func (s *Studio) unloadMain() {
+	if w := s.main; w != nil && !w.IsVisible() && s.tray != nil {
+		s.main = nil
+		w.Destroy()
+	}
 }
 
 func (s *Studio) closeTools(e *mygo.CloseEvent) {
@@ -193,7 +212,7 @@ func (s *Studio) SetOpenAtLogin(enabled bool) error {
 
 func (s *Studio) Quit() { mygo.App.Quit() }
 
-// Only a real quit closes both WebViews. Defer it until the encoder has
+// Defer quitting until the encoder has
 // finalized the recording and the recording border has been removed.
 func (s *Studio) beforeQuit(e *mygo.QuitEvent) {
 	s.mu.Lock()
@@ -209,6 +228,10 @@ func (s *Studio) beforeQuit(e *mygo.QuitEvent) {
 }
 
 func (s *Studio) cleanup(_ *mygo.QuitEvent) {
+	if s.idleTimer != nil {
+		s.idleTimer.Stop()
+	}
+	s.desk.suspend()
 	mygo.GlobalShortcut.UnregisterAll()
 	if s.tray != nil {
 		s.tray.Destroy()
@@ -216,9 +239,10 @@ func (s *Studio) cleanup(_ *mygo.QuitEvent) {
 }
 
 func (s *Studio) beginCapture() mainVisibility {
-	s.tools.Page().SetMemoryTarget(mygo.MemoryNormal)
+	s.desk.stopPreview()
+	s.desk.cancelLoading()
 	s.updateTray("")
-	if !s.main.IsVisible() {
+	if s.main == nil || !s.main.IsVisible() {
 		return inTray
 	}
 	if s.main.IsMinimized() {
@@ -236,7 +260,6 @@ func (s *Studio) finishCapture(previous mainVisibility, out Result) {
 	s.mu.Lock()
 	j := s.job
 	s.job = nil
-	s.frozen = nil
 	quitting := s.quitting
 	s.mu.Unlock()
 
@@ -249,13 +272,15 @@ func (s *Studio) finishCapture(previous mainVisibility, out Result) {
 		s.Quit()
 		return
 	}
-	s.tools.Page().SetMemoryTarget(mygo.MemoryLow)
+	s.releaseWhenIdle()
 	s.updateTray(out.Message)
 	// A fresh screenshot should leave the user's paste destination alone.
 	// Even ShowInactive would bring the hidden window back over that app.
 	if j != nil && j.kind == "shot" && j.source == "" && (previous == foreground || previous == unfocused) {
 		if s.tray != nil {
-			s.hideToTray()
+			if s.main != nil {
+				s.stowMain()
+			}
 			previous = inTray
 		} else {
 			// Keep a way back in if the Windows notification area is unavailable.
@@ -277,7 +302,7 @@ func (s *Studio) finishCapture(previous mainVisibility, out Result) {
 	} else {
 		s.main.ShowInactive()
 	}
-	_ = completed.Emit(s.main, out)
+	s.desk.result(out)
 }
 
 func (s *Studio) notify(message string) {
@@ -288,14 +313,14 @@ func (s *Studio) notify(message string) {
 			return
 		}
 		s.showMain()
-		_ = completed.Emit(s.main, Result{Error: message})
+		s.desk.message(message)
 	}
 }
 
 func (s *Studio) reportError(err error) {
-	if !s.main.IsVisible() || s.main.IsMinimized() {
+	if s.main == nil || !s.main.IsVisible() || s.main.IsMinimized() {
 		s.notify(err.Error())
 		return
 	}
-	_ = completed.Emit(s.main, Result{Error: err.Error()})
+	s.desk.message(err.Error())
 }

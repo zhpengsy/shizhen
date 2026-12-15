@@ -8,16 +8,26 @@ import (
 	"image"
 	"io"
 	"os"
+	"runtime/debug"
 	"time"
 
 	"github.com/egoist/mygo"
-	"golang.org/x/image/bmp"
+	"github.com/egoist/mygo/ui"
 
 	"jietuluping/internal/capture"
 )
 
 func (s *Studio) capture(j *job) (Result, error) {
 	o := j.config.Options
+	area := o.ShotArea
+	if j.kind == "video" {
+		area = o.VideoArea
+	}
+	layout, err := layoutAt(j.cursor, j.source == "" && area != "full")
+	if err != nil {
+		return Result{}, err
+	}
+	j.layout, j.screen = layout, layout.screens[0]
 	if j.kind == "shot" {
 		return s.screenshot(j)
 	}
@@ -31,8 +41,11 @@ func (s *Studio) capture(j *job) (Result, error) {
 			return Result{}, err
 		}
 		r = j.liveRect(chosen)
+		// The selection can be much larger than the recorded region.
+		// Release the frozen desktop before allocating the video buffers.
+		debug.FreeOSMemory()
 	}
-	r, err := capture.VideoRect(r)
+	r, err = capture.VideoRect(r)
 	if err != nil {
 		return Result{}, err
 	}
@@ -58,20 +71,13 @@ func (s *Studio) pickVideo(j *job) (image.Rectangle, error) {
 	return p.rect, err
 }
 
-// Keep the live preview lossless without compressing the entire desktop
-// during a shortcut. The saved file still uses the requested image format.
-func pickerImage(img image.Image, desktop bool) ([]byte, error) {
-	var buf bytes.Buffer
-	size := img.Bounds().Size()
-	if desktop && size.X*size.Y <= 12_000_000 {
-		buf.Grow(54 + ((size.X*3+3)&^3)*size.Y)
-		if err := bmp.Encode(&buf, img); err != nil {
-			return nil, err
-		}
-	} else if err := encodeImage(&buf, img, "png"); err != nil {
-		return nil, err
+func pickerOptions(view func()) mygo.WindowOptions {
+	return mygo.WindowOptions{
+		Title: appName + " · 框选", Content: ui.View(view), Width: 320, Height: 200,
+		Frameless: true, DisableResize: true, DisableMaximize: true, DisableMinimize: true,
+		DisableShadow: true, Hidden: true, SkipTaskbar: true, AlwaysOnTop: true,
+		BackgroundColor: "#1b2436",
 	}
-	return buf.Bytes(), nil
 }
 
 // initialHeight is the original viewport height when editing a stitched image.
@@ -81,28 +87,25 @@ func (s *Studio) pick(j *job, img image.Image, initialHeight int) (selection, er
 	if j.kind == "shot" && !existing && !long && j.config.Options.ShotArea != "full" {
 		targets = windowTargets(j.layout)
 	}
-	preview, err := pickerImage(img, !existing && !long)
-	if err != nil {
-		return selection{}, err
-	}
 	if err := j.ctx.Err(); err != nil {
 		return selection{}, err
 	}
 	size := img.Bounds().Size()
-	prepared := make(chan bool, 1)
 	s.mu.Lock()
 	s.nextPicker++
 	id := s.nextPicker
-	j.picker, j.size, j.prepared = id, size, prepared
+	j.picker, j.size = id, size
 	j.allowScroll = j.kind == "shot" && !existing && !long
-	s.frozen = preview
 	s.mu.Unlock()
 	defer func() {
-		s.tools.Hide()
-		_ = toolsChanged.Emit(s.tools, ToolState{Stage: "hidden"})
+		mygo.RunOnMain(func() {
+			if w := s.pickerWindow; w != nil {
+				s.pickerWindow = nil
+				w.Destroy()
+			}
+		})
 		s.mu.Lock()
-		j.picker, j.prepared = 0, nil
-		s.frozen = nil
+		j.picker = 0
 		s.mu.Unlock()
 	}()
 	state := ToolState{Stage: "select", Kind: j.kind, GIF: j.isGIF(), Picker: id, Width: size.X, Height: size.Y,
@@ -119,30 +122,26 @@ func (s *Studio) pick(j *job, img image.Image, initialHeight int) (selection, er
 			state.Windows, state.Cursor = targets, pickerCursor(window)
 		}
 	}
-	if err := placePicker(s.tools, window); err != nil {
-		return selection{}, err
-	}
 	if long && size.Y == initialHeight {
 		state.Hint = "没有拼接到新内容，当前只有第一屏"
 	}
-	if err := toolsChanged.Emit(s.tools, state); err != nil {
-		return selection{}, err
-	}
-	select {
-	case ok := <-prepared:
-		if !ok {
-			return selection{}, errors.New("无法加载截图，请重新框选")
+	var openErr error
+	mygo.RunOnMain(func() {
+		if j.ctx.Err() != nil {
+			return
 		}
-	case <-time.After(8 * time.Second):
-		return selection{}, errors.New("截图预览加载超时，请重试")
-	case <-j.ctx.Done():
-		return selection{}, j.ctx.Err()
+		ed := newEditor(state, img, s.Submit, j.stop)
+		w := mygo.NewWindow(pickerOptions(ed.view))
+		s.pickerWindow = w
+		w.OnClose(s.closeTools)
+		if openErr = placePicker(w, window); openErr == nil {
+			w.Show()
+			w.Focus()
+		}
+	})
+	if openErr != nil {
+		return selection{}, openErr
 	}
-	if err := j.ctx.Err(); err != nil {
-		return selection{}, err
-	}
-	s.tools.Show()
-	s.tools.Focus()
 	select {
 	case <-j.ctx.Done():
 		return selection{}, context.Canceled
@@ -184,6 +183,7 @@ func floatingBounds(d mygo.Display, screen, video image.Rectangle, width, height
 }
 
 func (s *Studio) mini(j *job) {
+	mygo.RunOnMain(s.ensureTools)
 	s.tools.SetBounds(controllerBounds(j.screen.display, j.screen.bounds, j.videoRect))
 	if j.kind == "video" {
 		s.tools.SetContentProtection(true)
@@ -196,7 +196,7 @@ func (s *Studio) countdown(j *job, seconds int) error {
 	}
 	s.mini(j)
 	for n := seconds; n > 0; n-- {
-		_ = toolsChanged.Emit(s.tools, ToolState{Stage: "countdown", Seconds: n, Kind: j.kind, GIF: j.isGIF()})
+		s.control(ToolState{Stage: "countdown", Seconds: n, Kind: j.kind, GIF: j.isGIF()})
 		if n == seconds {
 			s.tools.Show()
 			s.tools.Focus()
@@ -232,6 +232,8 @@ func (s *Studio) screenshot(j *job) (Result, error) {
 		return Result{}, err
 	}
 	if p.action == "scroll" {
+		shot = nil
+		debug.FreeOSMemory()
 		shot, err = s.scrollShot(j, j.liveRect(p.rect))
 		if err != nil {
 			return Result{}, err
@@ -244,7 +246,7 @@ func (s *Studio) screenshot(j *job) (Result, error) {
 	if j.ctx.Err() != nil {
 		return Result{}, j.ctx.Err()
 	}
-	img := p.flatten(shot)
+	img := p.crop(shot)
 	if p.action == "copy" {
 		if err := copyImage(img); err != nil {
 			return Result{}, fmt.Errorf("无法复制图片 (%w)", err)
@@ -266,17 +268,18 @@ func (s *Studio) scrollShot(j *job, r image.Rectangle) (*image.RGBA, error) {
 		return nil, err
 	}
 	defer mygo.RunOnMain(border.close)
+	mygo.RunOnMain(s.ensureTools)
 	s.tools.SetBounds(floatingBounds(j.screen.display, j.screen.bounds, r, 454, 60))
 	s.tools.SetContentProtection(true)
 	defer func() {
 		j.scrolling.Store(false)
 		s.tools.Hide()
 		s.tools.SetContentProtection(false)
-		_ = toolsChanged.Emit(s.tools, ToolState{Stage: "hidden"})
+
 		s.updateTray("")
 	}()
 	return capture.Scroll(j.ctx, r, j.finishScroll, j.toggle, func(p capture.ScrollProgress) {
-		_ = toolsChanged.Emit(s.tools, ToolState{Stage: "scroll", Kind: "shot", Width: r.Dx(), Height: p.Height,
+		s.control(ToolState{Stage: "scroll", Kind: "shot", Width: r.Dx(), Height: p.Height,
 			Hint: p.Hint, Warning: p.Warning, AutoScroll: p.Auto, ScrollFull: p.Full, StopKey: j.keys["shot"]})
 		if !j.scrolling.Swap(true) {
 			s.tools.ShowInactive()
@@ -318,7 +321,7 @@ func saveScreenshot(folder string, img image.Image, o Options, existing bool) (R
 	}
 	if o.Copy {
 		if clipboard.Len() > 0 {
-			err = mygo.Clipboard.WriteImage(clipboard.Bytes())
+			err = copyEncodedPNG(clipboard.Bytes())
 		} else {
 			err = copyImage(img)
 		}
@@ -361,7 +364,7 @@ func (s *Studio) video(j *job, border *recordingBorder) (Result, error) {
 	if j.config.Options.VideoDelay == 0 {
 		s.mini(j)
 	}
-	_ = toolsChanged.Emit(s.tools, ToolState{Stage: "starting", Kind: "video", GIF: j.isGIF()})
+	s.control(ToolState{Stage: "starting", Kind: "video", GIF: j.isGIF()})
 	s.tools.ShowInactive()
 	if err = wait(j.ctx, 135*time.Millisecond); err != nil {
 		os.Remove(path)
@@ -377,7 +380,7 @@ func (s *Studio) video(j *job, border *recordingBorder) (Result, error) {
 		if p.Paused != border.paused {
 			mygo.RunOnMain(func() { border.setPaused(p.Paused) })
 		}
-		_ = toolsChanged.Emit(s.tools, ToolState{Stage: "recording", Kind: "video", GIF: j.isGIF(), Seconds: int(p.Elapsed / time.Second),
+		s.control(ToolState{Stage: "recording", Kind: "video", GIF: j.isGIF(), Seconds: int(p.Elapsed / time.Second),
 			Paused: p.Paused, StopKey: j.keys["video"], PauseKey: j.keys["pause"]})
 	})
 	if err != nil {

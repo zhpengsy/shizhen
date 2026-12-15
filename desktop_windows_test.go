@@ -21,9 +21,9 @@ func scanAtDepth(layout captureLayout, depth int) []PickerRect {
 	return found
 }
 
-func TestWebViewWindowScan(t *testing.T) {
+func TestNativeWindowScan(t *testing.T) {
 	if testStudio == nil {
-		t.Skip("set SHIZHEN_WEB_TEST=1 to exercise live window enumeration")
+		t.Skip("set SHIZHEN_NATIVE_TEST=1 to exercise live window enumeration")
 	}
 	layout, err := desktopLayout(true)
 	if err != nil {

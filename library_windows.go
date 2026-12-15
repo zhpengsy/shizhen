@@ -11,7 +11,6 @@ import (
 	"image/png"
 	"io"
 	"maps"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,11 +19,13 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
 	"golang.org/x/image/draw"
 	"golang.org/x/sys/windows"
 )
 
 type Options struct {
+	GPU         bool   `json:"gpu,omitempty"`
 	ShotArea    string `json:"shotArea"`
 	VideoArea   string `json:"videoArea"`
 	ShotDelay   int    `json:"shotDelay"`
@@ -161,9 +162,9 @@ func isScreenshot(name string) bool {
 }
 
 type Item struct {
-	Name    string `json:"name"`
-	Created int64  `json:"created"`
-	Size    int64  `json:"size"`
+	Name    string
+	Created int64
+	Size    int64
 }
 
 func (s *Studio) Recent() ([]Item, error) {
@@ -254,7 +255,14 @@ func copyImage(img image.Image) error {
 	if err := encodeImage(&buf, img, "png"); err != nil {
 		return err
 	}
-	return mygo.Clipboard.WriteImage(buf.Bytes())
+	return copyEncodedPNG(buf.Bytes())
+}
+
+// Only called with the result of our own successful PNG encoder. Passing
+// the PNG representation directly avoids decoding a whole screenshot for
+// validation, while keeping MyGo's native paste formats and exit flush.
+func copyEncodedPNG(data []byte) error {
+	return mygo.Clipboard.Write(transfer.New(transfer.NewItem(transfer.Bytes(transfer.PNG, data))))
 }
 func encodeImage(w io.Writer, img image.Image, format string) error {
 	if format == "jpg" {
@@ -264,49 +272,19 @@ func encodeImage(w io.Writer, img image.Image, format string) error {
 	return enc.Encode(w, img)
 }
 
-func (s *Studio) serve(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	name := strings.TrimPrefix(r.URL.Path, "/")
-	if name == "selection" {
-		s.mu.Lock()
-		data := s.frozen
-		s.mu.Unlock()
-		if len(data) == 0 {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", http.DetectContentType(data))
-		http.ServeContent(w, r, "selection", time.Time{}, bytes.NewReader(data))
-		return
-	}
-	path, err := s.file(name)
+// Decode just one frame, then keep only a small poster in the gallery.
+func thumbnail(path string) (image.Image, error) {
+	img, err := readFirstFrame(path)
 	if err != nil {
-		http.NotFound(w, r)
-		return
+		return nil, err
 	}
-	if filepath.Ext(path) == ".gif" {
-		if r.URL.Query().Get("poster") == "1" {
-			// The library may show 40 files at once. Decode just the first
-			// frame here and play the animation only in the viewer.
-			img, err := readFirstFrame(path)
-			if err != nil {
-				http.Error(w, "无效的动图", http.StatusBadRequest)
-				return
-			}
-			size := img.Bounds().Size()
-			if longest := max(size.X, size.Y); longest > 480 {
-				thumb := image.NewRGBA(image.Rect(0, 0, max(1, size.X*480/longest), max(1, size.Y*480/longest)))
-				draw.ApproxBiLinear.Scale(thumb, thumb.Bounds(), img, img.Bounds(), draw.Src, nil)
-				img = thumb
-			}
-			w.Header().Set("Content-Type", "image/png")
-			_ = encodeImage(w, img, "png")
-			return
-		}
-		w.Header().Set("Content-Type", "image/gif")
+	size := img.Bounds().Size()
+	if longest := max(size.X, size.Y); longest > 480 {
+		thumb := image.NewRGBA(image.Rect(0, 0, max(1, size.X*480/longest), max(1, size.Y*480/longest)))
+		draw.ApproxBiLinear.Scale(thumb, thumb.Bounds(), img, img.Bounds(), draw.Src, nil)
+		return thumb, nil
 	}
-	http.ServeFile(w, r, path)
+	return img, nil
 }
 
 // Publish only closed files. MoveFile fails on a name collision, so a new
