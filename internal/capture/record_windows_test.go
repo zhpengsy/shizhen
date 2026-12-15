@@ -80,7 +80,13 @@ func TestMediaFoundation(t *testing.T) {
 	if d := os.Getenv("SHIZHEN_TEST_DIR"); d != "" {
 		path = filepath.Join(d, "pattern.mp4")
 	}
-	const w, h, fps = 640, 360, 24
+	const fps = 24
+	w, h, frameCount := 640, 360, fps
+	// The editor profile measures three seconds of steady playback after
+	// loading. Generate a longer clip only for this opt-in test.
+	if os.Getenv("SHIZHEN_EDITOR_PROFILE") == "1" {
+		w, h, frameCount = 1280, 720, 6*fps
+	}
 	opts := Options{Rect: image.Rect(0, 0, w, h), Path: path, FPS: fps, Format: "mp4", Audio: "mic"}
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
@@ -108,7 +114,7 @@ func TestMediaFoundation(t *testing.T) {
 		switch frames {
 		case fps / 2:
 			toggle <- struct{}{}
-		case fps:
+		case frameCount:
 			cancel()
 		}
 		return pixels, nil
@@ -119,7 +125,7 @@ func TestMediaFoundation(t *testing.T) {
 			resumed = true
 		}
 	}
-	if err != nil || warning != "" || frames < fps || !resumed {
+	if err != nil || warning != "" || frames < frameCount || !resumed {
 		t.Fatalf("MP4 progress %v, frames %d, warning %q, err %v", states, frames, warning, err)
 	}
 	checkMP4(t, path, []byte("mp4a"))

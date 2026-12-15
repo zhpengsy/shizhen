@@ -61,12 +61,12 @@ func main() {
 	check(rs.SetIcon(winres.ID(1), icon))
 	rs.SetManifest(winres.AppManifest{
 		DPIAwareness: winres.DPIPerMonitorV2, UseCommonControlsV6: true, LongPathAware: true,
-		Description: "拾帧 · 截图与录屏",
+		Description: release.Name + " · 截图与录屏",
 	})
 	vi := version.Info{}
-	check(vi.Set(0x804, version.ProductName, "拾帧"))
-	check(vi.Set(0x804, version.FileDescription, "拾帧 · 截图与录屏"))
-	check(vi.Set(0x804, version.OriginalFilename, "拾帧-原生版.exe"))
+	check(vi.Set(0x804, version.ProductName, release.Name))
+	check(vi.Set(0x804, version.FileDescription, release.Name+" · 截图与录屏"))
+	check(vi.Set(0x804, version.OriginalFilename, release.Name+"-原生版.exe"))
 	vi.SetFileVersion(release.Version)
 	vi.SetProductVersion(release.Version)
 	rs.SetVersionInfo(vi)

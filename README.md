@@ -2,6 +2,8 @@
 
 Windows 11 x64 截图、录屏和视频剪辑工具，使用 [MyGo](https://mygo.run/zh/docs) 和 Go 编写。双击 `dist\拾帧-原生版.exe` 即可运行。主窗口、截图编辑器、录制控制条、媒体预览和剪辑窗口都使用 MyGo 原生 UI。程序不加载 WebView2，不需要安装 Go、Node.js 或 FFmpeg。
 
+[开发导航](AGENTS.md) · [源码结构](#源码结构) · [按功能验证](docs/rules/开发与验证.md#按改动验证)
+
 ## 切换到原生版
 
 1. 如果 1.8.0 已经常驻后台，先右键托盘图标，选择“退出拾帧”。只关主窗口会让旧版继续占用快捷键。
@@ -200,76 +202,21 @@ go build -tags mygo_nowebview -trimpath -ldflags "-s -w -H=windowsgui" -o ".\dis
 
 `go generate .` 生成图标和 Windows 版本资源。设置页和 Windows 文件属性共用 `internal/release/version.go` 中的版本号。开发时可用 `go run -tags mygo_nowebview .` 启动。进程环境变量 `MYGO_GPU` 已指定时优先于界面设置，`0` 使用软件渲染，`1` 启用系统支持的硬件渲染。
 
-用 `go test -tags mygo_nowebview -run '^$' -bench . -benchmem . ./internal/capture` 测量截图颜色转换、局部标注合成、长图拼接与分段、GIF 首帧和文件列表。`B/op` 表示每次操作累计分配的字节数。下方的原生窗口测试另行测量 Windows 进程的私有工作集。
-
-普通测试用合成图片和离屏界面验证窗口吸附、缩放、标注导出、滚动拼接和 GIF。以下是可选的系统测试。
-
-```powershell
-# 使用合成图案和测试音验证系统 H.264 / AAC 编码，并向自有的隐藏测试窗口发送滚轮消息
-$env:SHIZHEN_MEDIA_TEST = '1'
-$env:SHIZHEN_WHEEL_TEST = '1'
-go test -tags mygo_nowebview -count=1 ./internal/capture
-Remove-Item Env:\SHIZHEN_MEDIA_TEST
-Remove-Item Env:\SHIZHEN_WHEEL_TEST
-
-# 枚举窗口位置，在隐藏窗口中验证原生界面和媒体预览
-$env:SHIZHEN_NATIVE_TEST = '1'
-go test -tags mygo_nowebview -count=1 -run '^Test(Native(Window|WindowScan|Gallery|Pins)|CaptureWorkerControls)$' .
-
-# 用合成画面和测试音验证剪辑、静音、导出、取消和隐藏窗口播放
-$env:SHIZHEN_TEST_DIR = (New-Item -ItemType Directory -Path '.\build\media-test' -Force).FullName
-$env:SHIZHEN_MEDIA_TEST = '1'
-go test -tags mygo_nowebview -count=1 -run '^TestMediaFoundation$' ./internal/capture
-go test -tags mygo_nowebview -count=1 -run '^Test(MovieRender|MovieEffects|MovieDraft|TrackExport|NativeMovie|NativeProject)$' .
-Remove-Item Env:\SHIZHEN_MEDIA_TEST
-Remove-Item Env:\SHIZHEN_TEST_DIR
-
-# 使用合成图片和本机中文 OCR 测试识别与重试，不改动系统剪贴板
-$env:SHIZHEN_OCR_TEST = '1'
-go test -tags mygo_nowebview -count=1 -v -run '^TestNativeOCR(Panel)?$' .
-Remove-Item Env:\SHIZHEN_OCR_TEST
-
-# 临时创建测试托盘图标，验证唤回和登录静默启动，不修改 Windows 启动项
-$env:SHIZHEN_TRAY_TEST = '1'
-go test -tags mygo_nowebview -count=1 -run '^TestNativeTray$' .
-go test -tags mygo_nowebview -count=1 -run '^TestLoginToTray$' . -args --mygo-opened-at-login
-Remove-Item Env:\SHIZHEN_TRAY_TEST
-
-# 使用合成素材和本机多屏尺寸，测量私有工作集及笔迹帧耗时
-$env:SHIZHEN_TEST_DIR = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid()))).FullName
-$env:SHIZHEN_MEDIA_TEST = '1'
-go test -tags mygo_nowebview -count=1 -run '^TestMediaFoundation$' ./internal/capture
-Remove-Item Env:\SHIZHEN_MEDIA_TEST
-$env:SHIZHEN_PROFILE = '1'
-foreach ($gpu in '0', '1') {
-    $env:SHIZHEN_PROFILE_GPU = $gpu
-    go test -tags mygo_nowebview -count=1 -v -run '^TestNativeProfile$' . -args --mygo-opened-at-login
-}
-Remove-Item -LiteralPath (Join-Path $env:SHIZHEN_TEST_DIR 'pattern.mp4')
-Remove-Item -LiteralPath $env:SHIZHEN_TEST_DIR
-Remove-Item Env:\SHIZHEN_TEST_DIR, Env:\SHIZHEN_PROFILE_GPU
-Remove-Item Env:\SHIZHEN_PROFILE
-Remove-Item Env:\SHIZHEN_NATIVE_TEST
-
-# 以下两项会使用真实桌面，分别验证边框与主屏左上角 320 × 180 的录制
-$env:SHIZHEN_BORDER_TEST = '1'
-go test -tags mygo_nowebview -count=1 -run TestDesktopBorder .
-Remove-Item Env:\SHIZHEN_BORDER_TEST
-$env:SHIZHEN_DESKTOP_TEST = '1'
-go test -tags mygo_nowebview -count=1 -run TestDesktop ./internal/capture
-Remove-Item Env:\SHIZHEN_DESKTOP_TEST
-```
+完整的系统测试、真实桌面测试和性能测量命令见[开发与验证](docs/rules/开发与验证.md)。常用的离屏界面检查见[原生界面与交互](docs/rules/原生界面与交互.md#预览验证)。文档改动可用 `node scripts/check-docs.mjs` 检查，无需安装 npm 依赖。
 
 ## 源码结构
 
-- `main_windows.go`、`tray_windows.go`、`shortcuts_windows.go` 管理应用生命周期、托盘和全局快捷键。
-- `worker_windows.go` 负责临时捕获进程、视频缩略图进程和托盘之间的通信。捕获使用匿名管道传递配置、操作和状态。仅在选择“钉在桌面”时，捕获进程才会传回选区成图的像素。停止录屏会等待编码器写完文件。
-- `pin_windows.go` 和 `pin_view_windows.go` 管理置顶贴图窗口、缩放、移动、复制和保存。
-- `ocr_windows.go` 将选区灰度图通过匿名管道交给临时进程。`internal/capture/ocr*.go` 调用 Windows 文字识别，处理长图分段和文字间距。
-- `dashboard_windows.go`、`settings_windows.go`、`gallery_windows.go` 和 `widgets_windows.go` 实现主窗口、设置、预览与悬浮控制条。
-- `movie_*` 实现独立剪辑窗口、预览、草稿、轨道交互、音频波形和缩略图。`internal/editor` 管理时间轴、动效、导出参数和撤销记录。普通剪切通过 `internal/capture/export_windows.go` 调用 Windows.Media.Editing，带特效或自定义参数的 MP4 和 GIF 通过 `render_windows.go` 逐帧合成。
-- `session_windows.go` 调度捕获，`desktop_windows.go` 和 `snap_windows.go` 处理多屏与窗口吸附，`border_windows.go` 显示录制边框。
-- `picker_windows.go`、`toolbar_windows.go`、`ink_windows.go`、`editor_windows.go` 直接操作截图像素。画笔和马赛克只更新触及的图块，导出不包含选框和鼠标预览。
-- `internal/capture` 封装 GDI 取帧、长图拼接、GIF、Media Foundation 和 [MyGo 音频采集](https://mygo.run/zh/docs/plugins/audiocapture)。编码器接口与 NV12 转换部分改编自 MyGo 的 `plugins/render`。
+从 [AI 记忆与文档地图](AGENTS.md) 按任务找代码、排错步骤和测试。根目录的 [main_windows.go](main_windows.go) 只负责启动与资源生成入口，测试跟随对应功能包。
+
+| 目录 | 职责 |
+| --- | --- |
+| [internal/app](internal/app/) · [internal/worker](internal/worker/) | 应用生命周期、托盘、全局快捷键、设置、图库、捕获会话和临时进程调度 |
+| [internal/desktop](internal/desktop/) · [internal/picker](internal/picker/) | 多屏坐标、窗口识别、录制边框、截图选区、标注和工具栏 |
+| [internal/pin](internal/pin/) · [internal/ocr](internal/ocr/) | 桌面贴图、识别进程通信和选字面板 |
+| [internal/movie](internal/movie/) · [internal/editor](internal/editor/) | 剪辑窗口、预览和草稿，以及独立的时间轴、图层、联动、撤销和输出参数模型 |
+| [internal/capture](internal/capture/) | GDI 取帧、滚动拼接、Windows OCR、录制与剪辑导出。使用 Media Foundation 和 [MyGo 音频采集](https://mygo.run/zh/docs/plugins/audiocapture)。编码器接口与 NV12 转换部分改编自 MyGo 的 `plugins/render` |
+| [internal/media](internal/media/) · [internal/widget](internal/widget/) | 文件发布、图像读写、GIF 预览、剪贴板、原生控件和分块绘制 |
+| [assets](assets/) · [cmd/resource](cmd/resource/) · [internal/release](internal/release/) | 内嵌资源、应用图标、Windows 清单和版本号 |
+| [internal/testkit](internal/testkit/) | 测试专用的原生事件循环、合成素材、预览输出和进程内存测量 |
 
 许可见[第三方声明](assets/NOTICES.txt)。

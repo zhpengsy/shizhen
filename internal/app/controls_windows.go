@@ -1,0 +1,98 @@
+package app
+
+import (
+	"fmt"
+
+	st "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"jietuluping/internal/widget"
+)
+
+// The control bar is never used to hold screen pixels. Its window can stay
+// small between jobs and be shown without taking focus from a scrolling app.
+type controlState struct {
+	Stage, Kind                     string
+	GIF                             bool
+	Seconds, Width, Height          int
+	Paused                          bool
+	StopKey, PauseKey               string
+	Hint                            string
+	Warning, AutoScroll, ScrollFull bool
+}
+
+func (s *Studio) control(state controlState) {
+	s.tools.Update(func() { s.bar.Set(&state) })
+}
+
+func (s *Studio) controlView() {
+	ui.Shortcut(0, ui.KeyEscape, func() {
+		if s.bar.Peek().Stage != "recording" {
+			s.Stop()
+		}
+	})
+	ui.Row().Style(st.Size(st.Fill), st.Align(st.Center), st.Padding(0, 10, 0, 10), st.Gap(8), st.Background(widget.Ink)).Children(func() {
+		// Updating the clock or stitched height must not replace a button
+		// between its press and release.
+		type layout struct {
+			stage, stopKey, pauseKey string
+			paused, full             bool
+		}
+		ui.DynamicOn(func() layout {
+			b := s.bar.Get()
+			return layout{b.Stage, b.StopKey, b.PauseKey, b.Paused, b.ScrollFull}
+		}, func(_ layout) {
+			b := s.bar.Peek()
+			keyButton := func(name, tip string, c st.Color, fn func()) {
+				widget.ClickRow(tip, fn).Tooltip(tip).Style(st.Size(34), st.Radius(9), st.Background(c),
+					st.Hover(st.Background(st.Hex("#4b6085")))).Children(func() { widget.Glyph(name, 19, widget.White) })
+			}
+			bg := st.Hex("#344563")
+			ui.Row().DragWindow().Style(st.Grow(1), st.Height(st.Fill), st.Align(st.Center), st.Gap(7)).Children(func() {
+				widget.Glyph("drag", 15, st.Hex("#9aabc8"))
+				ui.Box().Style(st.Size(9), st.Radius(6), st.Background(func() st.Color {
+					q := s.bar.Get()
+					return widget.Pick(q.Paused || q.Warning, widget.Amber, widget.Coral)
+				}))
+				ui.Column().Style(st.Grow(1), st.Gap(1)).Children(func() {
+					ui.Text(func() string {
+						b := s.bar.Get()
+						t := widget.Pick(b.GIF, "GIF", "录屏")
+						if b.Kind == "shot" {
+							t = "截图"
+						}
+						switch b.Stage {
+						case "countdown":
+							t = fmt.Sprintf("%s倒计时   %d", t, b.Seconds)
+						case "scroll":
+							t = fmt.Sprintf("长截图    %d × %d", b.Width, b.Height)
+						case "starting":
+							t = "正在准备" + t + "…"
+						case "recording":
+							t = fmt.Sprintf("%s  %02d:%02d:%02d", widget.Pick(b.Paused, "暂停", t), b.Seconds/3600, b.Seconds/60%60, b.Seconds%60)
+						}
+						return t
+					}).Style(st.TextColor(widget.White), st.FontSize(14), st.FontWeight(st.Semibold))
+					if b.Stage == "scroll" {
+						ui.Text(func() string { return s.bar.Get().Hint }).Style(st.SingleLine(true), st.FontSize(12), st.TextColor(func() st.Color { return widget.Pick(s.bar.Get().Warning, widget.Amber, st.Hex("#cdd9f1")) })).Tooltip(func() string { return s.bar.Get().Hint })
+					}
+				})
+			})
+			switch b.Stage {
+			case "scroll":
+				if !b.ScrollFull {
+					widget.ClickRow("自动滚动", s.ToggleScroll).Style(st.Height(33), st.Width(74), st.Background(bg), st.Hover(st.Background(widget.Muted))).Children(func() {
+						ui.Text(func() string { return widget.Pick(s.bar.Get().AutoScroll, "暂停滚动", "自动滚动") }).Style(st.TextColor(widget.White), st.FontSize(13))
+					})
+				}
+				keyButton("close", "取消长截图", bg, s.Stop)
+				keyButton("check", "完成长截图  "+b.StopKey, widget.Blue, s.FinishScroll)
+			case "recording":
+				keyButton(widget.Pick(b.Paused, "play", "pause"), "暂停或继续  "+b.PauseKey, bg, s.Pause)
+				keyButton("stop", "停止并保存  "+b.StopKey, widget.Coral, s.Stop)
+			default:
+				keyButton("close", "取消", bg, s.Stop)
+			}
+		})
+	})
+}
