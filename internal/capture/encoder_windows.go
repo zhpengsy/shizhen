@@ -182,6 +182,7 @@ type videoSpec struct {
 	path      string
 	w, h, fps int
 	sound     bool
+	quality   int
 }
 type mfSink struct {
 	spec         videoSpec
@@ -214,6 +215,12 @@ func (s *mfSink) open(hardware bool) error {
 	const progressive, bt709Primaries, bt709Transfer, bt709Matrix, range16to235, h264High = 2, 2, 5, 1, 2, 100
 	format, profile := &mfVideoFormatH264, uint64(h264High)
 	bitrate := min(48_000_000, max(1_000_000, sp.w*sp.h*sp.fps/5))
+	switch sp.quality {
+	case -1:
+		bitrate /= 2
+	case 1:
+		bitrate = min(64_000_000, bitrate*2)
+	}
 	size := uint64(sp.w)<<32 | uint64(sp.h)
 	rate := uint64(sp.fps)<<32 | 1
 	common := []attr{

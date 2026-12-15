@@ -200,6 +200,12 @@ func (d *dashboard) gallery(history bool) {
 			ui.Text("最近 40 个文件").Style(st.TextColor(muted))
 		}
 		spacer()
+		ui.Show(func() bool { return d.mode.Get() == "video" || history }, func() {
+			clickRow("剪辑视频", func() { d.startMovie("") }).Style(st.Height(28)).Children(func() {
+				glyph("split", 16, muted)
+				ui.Text("剪辑视频").Style(st.TextColor(muted), st.FontSize(13))
+			})
+		})
 		clickRow("打开目录", func() { d.check(d.s.OpenFolder()) }).Style(st.Height(28)).Children(func() {
 			glyph("folder", 16, muted)
 			ui.Text("打开目录").Style(st.TextColor(muted), st.FontSize(13))
@@ -463,6 +469,9 @@ func (d *dashboard) previewView() {
 			ui.Text(item.Name).Style(st.Width(0), st.Grow(1), st.SingleLine(true), st.FontSize(13), st.TextColor(muted)).TooltipTruncated()
 			actionButton("打开", "external", false, func() { d.check(d.s.OpenFile(item.Name)) })
 			actionButton("定位", "folder", false, func() { d.check(d.s.Reveal(item.Name)) })
+			if filepath.Ext(item.Name) == ".mp4" {
+				actionButton("剪辑", "split", true, func() { d.startMovie(item.Name) })
+			}
 			if isScreenshot(item.Name) {
 				ui.Show(func() bool { d.revision.Get(); return d.still != nil }, func() {
 					iconButton("ocr", toolHints["ocr"], d.recognizeText)

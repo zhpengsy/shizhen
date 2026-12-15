@@ -3,10 +3,8 @@ package capture
 import (
 	"context"
 	"errors"
-	"fmt"
 	"image"
 	"runtime"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -14,15 +12,6 @@ import (
 
 // Windows.Media.Ocr runs in the short-lived OCR helper. All WinRT calls
 // and releases stay on its MTA thread. No CGo or external runtime needed.
-var (
-	comBase        = windows.NewLazySystemDLL("combase.dll")
-	roInitialize   = comBase.NewProc("RoInitialize")
-	roUninitialize = comBase.NewProc("RoUninitialize")
-	roFactory      = comBase.NewProc("RoGetActivationFactory")
-	createString   = comBase.NewProc("WindowsCreateString")
-	deleteString   = comBase.NewProc("WindowsDeleteString")
-	stringBuffer   = comBase.NewProc("WindowsGetStringRawBuffer")
-)
 
 // WinRT interfaces start after IUnknown and IInspectable (slots 0..5).
 const (
@@ -35,69 +24,10 @@ const (
 	wordText          = 7
 	vectorAt          = 6
 	vectorSize        = 7
-	asyncStatus       = 7
-	asyncCancel       = 9
-	asyncResults      = 8
 	bufferFromArray   = 9
 	bitmapFromBuffer  = 9
 	gray8             = 62
 )
-
-type rtObject uintptr
-
-func rtError(hr uintptr) error {
-	if failed(hr) {
-		return fmt.Errorf("Windows 文字识别失败 (0x%08X)", uint32(hr))
-	}
-	return nil
-}
-
-func (o rtObject) release() {
-	call(uintptr(o), comRelease)
-}
-
-// Keep the output pointer stable while appending it to a WinRT call.
-//
-//go:uintptrescapes
-func rtCallOut(o rtObject, slot int, out uintptr, args []uintptr) uintptr {
-	return call(uintptr(o), slot, append(args, out)...)
-}
-
-//go:uintptrescapes
-func (o rtObject) get(slot int, args ...uintptr) (rtObject, error) {
-	var value rtObject
-	hr := rtCallOut(o, slot, uintptr(unsafe.Pointer(&value)), args)
-	if err := rtError(hr); err != nil {
-		return 0, err
-	}
-	if value == 0 {
-		return 0, errors.New("Windows 文字识别组件不可用")
-	}
-	return value, nil
-}
-
-func rtFactory(class, iid string) (rtObject, error) {
-	id, err := windows.GUIDFromString(iid)
-	if err != nil {
-		return 0, err
-	}
-	name, err := windows.UTF16FromString(class)
-	if err != nil {
-		return 0, err
-	}
-	var h uintptr
-	hr, _, _ := createString.Call(uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)-1), uintptr(unsafe.Pointer(&h)))
-	if failed(hr) {
-		return 0, rtError(hr)
-	}
-	defer deleteString.Call(h)
-	var f rtObject
-	hr, _, _ = roFactory.Call(h, uintptr(unsafe.Pointer(&id)), uintptr(unsafe.Pointer(&f)))
-	if failed(hr) || f == 0 {
-		return 0, errors.New("当前系统无法使用 Windows 文字识别")
-	}
-	return f, nil
-}
 
 func (o rtObject) count() (uint32, error) {
 	var n uint32
@@ -123,33 +53,6 @@ func ocrBitmap(img *image.Gray) (rtObject, error) {
 	}
 	defer bmpFactory.release()
 	return bmpFactory.get(bitmapFromBuffer, uintptr(buf), gray8, uintptr(img.Rect.Dx()), uintptr(img.Rect.Dy()))
-}
-
-func awaitOCR(ctx context.Context, op rtObject) (rtObject, error) {
-	// IAsyncInfo is a separate interface on IAsyncOperation<OcrResult>.
-	iid := windows.GUID{Data1: 0x36, Data4: [8]byte{0xc0, 0, 0, 0, 0, 0, 0, 0x46}}
-	info, err := op.get(0, uintptr(unsafe.Pointer(&iid)))
-	if err != nil {
-		return 0, err
-	}
-	defer info.release()
-	tick := time.NewTicker(5 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		var status int32
-		if err := rtError(call(uintptr(info), asyncStatus, uintptr(unsafe.Pointer(&status)))); err != nil {
-			return 0, err
-		}
-		if status != 0 {
-			return op.get(asyncResults)
-		}
-		select {
-		case <-ctx.Done():
-			call(uintptr(info), asyncCancel)
-			return 0, ctx.Err()
-		case <-tick.C:
-		}
-	}
 }
 
 func readOCRWord(word rtObject) (ocrWord, error) {
@@ -207,7 +110,7 @@ func recognizePage(ctx context.Context, engine rtObject, img *image.Gray) ([]str
 		return nil, err
 	}
 	defer op.release()
-	res, err := awaitOCR(ctx, op)
+	res, err := awaitObject(ctx, op)
 	if err != nil {
 		return nil, err
 	}

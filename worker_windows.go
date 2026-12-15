@@ -24,6 +24,7 @@ const (
 	captureArg = "--shizhen-capture"
 	posterArg  = "--shizhen-posters"
 	ocrArg     = "--shizhen-ocr"
+	movieArg   = "--shizhen-editor"
 )
 
 func helper(ctx context.Context, arg string) (*exec.Cmd, error) {
@@ -37,6 +38,10 @@ func helper(ctx context.Context, arg string) (*exec.Cmd, error) {
 }
 
 func runHelper(capture captureFunc) bool {
+	if len(os.Args) >= 2 && os.Args[1] == movieArg {
+		runMovieEditor(os.Args[2:])
+		return true
+	}
 	if len(os.Args) != 2 || (os.Args[1] != captureArg && os.Args[1] != posterArg && os.Args[1] != ocrArg) {
 		return false
 	}
