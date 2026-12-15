@@ -109,6 +109,7 @@ type desktopPin struct {
 	status  string
 	timer   *time.Timer
 	busy    bool
+	stopOCR func()
 }
 
 func (s *Studio) newPin(data *pinImage) (*desktopPin, error) {
@@ -129,6 +130,9 @@ func (s *Studio) newPin(data *pinImage) (*desktopPin, error) {
 	}
 	s.pins = append(s.pins, p)
 	w.OnClosed(func() {
+		if p.stopOCR != nil {
+			p.stopOCR()
+		}
 		if p.timer != nil {
 			p.timer.Stop()
 			p.timer = nil
@@ -185,6 +189,10 @@ func (s *Studio) showPins(visible bool) {
 		if visible {
 			p.window.ShowInactive()
 		} else {
+			if p.stopOCR != nil {
+				p.stopOCR()
+				p.stopOCR, p.busy = nil, false
+			}
 			p.window.Hide()
 		}
 	}

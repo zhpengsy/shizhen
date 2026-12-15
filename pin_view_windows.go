@@ -14,6 +14,7 @@ import (
 func (p *desktopPin) view() {
 	ui.Shortcut(0, ui.KeyEscape, p.close)
 	ui.Shortcut(ui.Ctrl, ui.KeyC, p.copy)
+	ui.Shortcut(ui.Ctrl|ui.Shift, ui.KeyC, p.recognizeText)
 	ui.Shortcut(ui.Ctrl, ui.KeyS, p.save)
 	ui.Shortcut(ui.Ctrl, ui.Key0, p.resetSize)
 	ui.Shortcut(0, ui.KeyLeft, func() { p.pan(image.Pt(-48, 0)) })
@@ -38,6 +39,7 @@ func (p *desktopPin) view() {
 
 func (p *desktopPin) menu(m *ui.Menu) {
 	m.Item("复制图片").Shortcut(ui.Ctrl, ui.KeyC).Disabled(p.busy).OnClick(p.copy)
+	m.Item("识别文字").Shortcut(ui.Ctrl|ui.Shift, ui.KeyC).Disabled(p.busy).OnClick(p.recognizeText)
 	m.Item("保存到截图目录").Shortcut(ui.Ctrl, ui.KeyS).Disabled(p.busy).OnClick(p.save)
 	m.Separator()
 	m.Item("恢复大小").Shortcut(ui.Ctrl, ui.Key0).OnClick(p.resetSize)

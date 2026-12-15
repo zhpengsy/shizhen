@@ -208,7 +208,7 @@ func TestPinView(t *testing.T) {
 	snapshotTest(t, "pin-hover", v.Image())
 	v.PressButton(at, 1, 1)
 	v.ReleaseButton(at, 1)
-	for _, title := range []string{"复制图片", "保存到截图目录", "恢复大小", "关闭贴图"} {
+	for _, title := range []string{"复制图片", "识别文字", "保存到截图目录", "恢复大小", "关闭贴图"} {
 		if !slices.Contains(v.Menu(), title) {
 			t.Fatal("missing context action", title, v.Menu())
 		}

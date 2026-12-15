@@ -297,6 +297,9 @@ func (e *editor) finish(action string) error {
 	if err := e.submit(c); err != nil {
 		return err
 	}
+	if action == "ocr" {
+		e.notice = "正在识别文字…   Esc 取消"
+	}
 	e.finished = true
 	return nil
 }
@@ -384,7 +387,7 @@ func (e *editor) target(x, y float32) *hitTarget {
 func (e *editor) command(key string) {
 	e.notice = ""
 	switch key {
-	case "finish", "save", "copy", "record", "scroll", "pin":
+	case "finish", "save", "copy", "record", "scroll", "pin", "ocr":
 		if err := e.finish(key); err != nil {
 			e.notice = err.Error()
 		}
@@ -436,6 +439,9 @@ func (e *editor) command(key string) {
 }
 func (e *editor) key(k ui.KeyEvent) bool {
 	if e.finished {
+		if k.Key == ui.KeyEscape && e.cancel != nil {
+			e.cancel()
+		}
 		return true
 	}
 	if k.Key == ui.KeyEscape {
@@ -478,7 +484,8 @@ func (e *editor) key(k ui.KeyEvent) bool {
 		ui.KeyH: "highlighter", ui.KeyM: "mosaic", ui.KeyT: "text", ui.KeyN: "number", ui.KeyL: "scroll",
 		ui.KeyDelete: "trash", ui.KeyBackspace: "trash", ui.KeyF3: "pin"}[k.Key]
 	if ctrl {
-		key = map[ui.Key]string{ui.KeyC: "copy", ui.KeyS: "save", ui.KeyY: "redo", ui.KeyZ: pick(k.Mods&ui.Shift != 0, "redo", "undo")}[k.Key]
+		shift := k.Mods&ui.Shift != 0
+		key = map[ui.Key]string{ui.KeyC: pick(shift, "ocr", "copy"), ui.KeyS: "save", ui.KeyY: "redo", ui.KeyZ: pick(shift, "redo", "undo")}[k.Key]
 	}
 	if key == "" {
 		return false
@@ -812,7 +819,7 @@ func (e *editor) paint(p *ui.Painter, r ui.Rect) {
 		p.Fill(caption, ink, 6)
 		label(p, caption, size, 13, white, true)
 	}
-	if !e.area.Empty() && (e.gesture == nil || e.gesture.action == "drag" || e.gesture.action == "range") {
+	if !e.finished && !e.area.Empty() && (e.gesture == nil || e.gesture.action == "drag" || e.gesture.action == "range") {
 		e.toolbar(p, a, work)
 	}
 	if e.long {

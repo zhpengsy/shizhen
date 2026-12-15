@@ -27,6 +27,9 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 	mygo.App.SetName("拾帧原生测试")
+	// A test can close its last hidden window before another one opens.
+	// Keep the event loop alive until m.Run returns.
+	mygo.App.OnWindowAllClosed(func() {})
 	testStudio = &Studio{}
 	exit := make(chan int, 1)
 	mygo.App.WhenReady(func() { go func() { exit <- m.Run(); mygo.App.Quit() }() })

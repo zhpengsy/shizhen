@@ -2,6 +2,7 @@ package main
 
 // Vector paths shared by the dashboard, the picker and the floating controls.
 var glyphs = map[string]string{
+	"ocr":         `<path d="M3 8V4h4m10 0h4v4M3 16v4h4m10 0h4v-4M8 10V8h8v2m-4-2v8m-2 0h4" stroke-width="1.9"/>`,
 	"pin":         `<path d="m14 3 7 7m-6-6-5 5-4 1-2 2 8 8 2-2 1-4 5-5M8 16l-5 5"/>`,
 	"longShot":    `<rect x="5" y="2" width="14" height="20" rx="3"/><path d="M12 6v12m-3-3 3 3 3-3M9 9l3-3 3 3"/>`,
 	"pen":         `<path d="m16 4 1.3-1.3a2.4 2.4 0 0 1 3.4 0l.6.6a2.4 2.4 0 0 1 0 3.4L7.4 20.6l-5 1 1-5L16 4Zm-2 2 4 4M4 16l4 4"/>`,

@@ -1,4 +1,4 @@
-# 拾帧 2.1.1 · Windows 原生版
+# 拾帧 2.2.2 · Windows 原生版
 
 Windows 11 x64 截图、录屏工具，使用 [MyGo](https://mygo.run/zh/docs) 和 Go 编写。双击 `dist\拾帧-原生版.exe` 即可运行。主窗口、截图编辑器、录制控制条和媒体预览都使用 MyGo 原生 UI。程序不加载 WebView2，不需要安装 Go、Node.js 或 FFmpeg。
 
@@ -71,6 +71,17 @@ Windows 11 x64 截图、录屏工具，使用 [MyGo](https://mygo.run/zh/docs) �
 画笔和荧光笔会在鼠标位置预览颜色和粗细。选择“马赛克 → 涂抹”后，圆圈显示每一笔的覆盖范围，切换粗细时会同步变大或变小。选择“框选”后，拖动时会显示虚线边框。序号工具会预览下一个数字。保存和复制时，图片里只保留实际画下的标注。
 
 窗口重叠时会优先选中鼠标下方最上层的窗口。保存的是屏幕定格时蓝框内可见的内容。如果需要完整的窗口画面，请先把目标窗口切到最前面。
+
+## 识别文字
+
+1. 框选有文字的区域，点击工具栏里图钉左边的 **识别文字**（四角框里的 T），也可以按 `Ctrl + Shift + C`。
+2. 识别出的文字优先显示在选区右侧。可以拖动文字区边缘移动位置，用滚轮浏览长文本。识别不会改动剪贴板。
+3. 拖选需要的字句或多行文字，按 `Ctrl + C` 复制。要复制全部内容，先按 `Ctrl + A` 全选。未选中文字时按 `Ctrl + C` 不会改动剪贴板。复制成功后截图界面收起，按 `Ctrl + V` 即可粘贴纯文字。
+4. 按 `Esc` 关闭文字区，回到原选区继续调整或标注。未识别到文字时也会保留选区。
+
+普通截图、拼接后的长图和“最近文件”里的静态图片预览都可以识别文字。桌面贴图支持右键选择“识别文字”。截图选区和贴图中的 `Ctrl + C` 仍然复制图片。识别使用包含标注的选区成图，单独提取文字不会保存截图。
+
+拾帧按需调用本机 [Windows OCR](https://learn.microsoft.com/zh-cn/uwp/api/windows.media.ocr?view=winrt-26100)，图片不会上传，识别结束后临时进程退出。免安装版能否使用取决于系统和已安装的识别语言。小字、相近字符和复杂排版可能识别有误，粘贴编号或金额时请核对原图。
 
 ## 钉在桌面
 
@@ -148,6 +159,11 @@ Remove-Item Env:\SHIZHEN_WHEEL_TEST
 $env:SHIZHEN_NATIVE_TEST = '1'
 go test -tags mygo_nowebview -count=1 -run '^Test(Native(Window|WindowScan|Gallery|Pins)|CaptureWorkerControls)$' .
 
+# 使用合成图片和本机中文 OCR 测试识别与重试，不改动系统剪贴板
+$env:SHIZHEN_OCR_TEST = '1'
+go test -tags mygo_nowebview -count=1 -v -run '^TestNativeOCR(Panel)?$' .
+Remove-Item Env:\SHIZHEN_OCR_TEST
+
 # 临时创建测试托盘图标，验证唤回和登录静默启动，不修改 Windows 启动项
 $env:SHIZHEN_TRAY_TEST = '1'
 go test -tags mygo_nowebview -count=1 -run '^TestNativeTray$' .
@@ -184,6 +200,7 @@ Remove-Item Env:\SHIZHEN_DESKTOP_TEST
 - `main_windows.go`、`tray_windows.go`、`shortcuts_windows.go` 管理应用生命周期、托盘和全局快捷键。
 - `worker_windows.go` 负责临时捕获进程、视频缩略图进程和托盘之间的通信。捕获使用匿名管道传递配置、操作和状态。仅在选择“钉在桌面”时，捕获进程才会传回选区成图的像素。停止录屏会等待编码器写完文件。
 - `pin_windows.go` 和 `pin_view_windows.go` 管理置顶贴图窗口、缩放、移动、复制和保存。
+- `ocr_windows.go` 将选区灰度图通过匿名管道交给临时进程。`internal/capture/ocr*.go` 调用 Windows 文字识别，处理长图分段和文字间距。
 - `dashboard_windows.go`、`settings_windows.go`、`gallery_windows.go` 和 `widgets_windows.go` 实现主窗口、设置、预览与悬浮控制条。
 - `session_windows.go` 调度捕获，`desktop_windows.go` 和 `snap_windows.go` 处理多屏与窗口吸附，`border_windows.go` 显示录制边框。
 - `picker_windows.go`、`toolbar_windows.go`、`ink_windows.go`、`editor_windows.go` 直接操作截图像素。画笔和马赛克只更新触及的图块，导出不包含选框和鼠标预览。

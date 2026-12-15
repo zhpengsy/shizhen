@@ -17,12 +17,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Both helpers use the installed executable. The tray keeps the instance
-// lock, settings and global hotkeys. Only an explicit pin action sends
-// pixels back to the tray, and only those of the finished selection.
+// All helpers use the installed executable. The tray keeps the instance
+// lock, settings and global hotkeys. OCR receives only selected grayscale
+// pixels and returns text. Only a pin sends image pixels back to the tray.
 const (
 	captureArg = "--shizhen-capture"
 	posterArg  = "--shizhen-posters"
+	ocrArg     = "--shizhen-ocr"
 )
 
 func helper(ctx context.Context, arg string) (*exec.Cmd, error) {
@@ -36,13 +37,17 @@ func helper(ctx context.Context, arg string) (*exec.Cmd, error) {
 }
 
 func runHelper(capture captureFunc) bool {
-	if len(os.Args) != 2 || (os.Args[1] != captureArg && os.Args[1] != posterArg) {
+	if len(os.Args) != 2 || (os.Args[1] != captureArg && os.Args[1] != posterArg && os.Args[1] != ocrArg) {
 		return false
 	}
 	for _, f := range []*os.File{os.Stdin, os.Stdout} {
 		if kind, err := windows.GetFileType(windows.Handle(f.Fd())); err != nil || kind != windows.FILE_TYPE_PIPE {
 			return true
 		}
+	}
+	if os.Args[1] == ocrArg {
+		_ = json.NewEncoder(os.Stdout).Encode(readOCRRequest(os.Stdin))
+		return true
 	}
 	in, out := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 	if os.Args[1] == posterArg {

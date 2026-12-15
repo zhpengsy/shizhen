@@ -124,11 +124,12 @@ func (s *Studio) pick(j *job, img image.Image, initialHeight int) (selection, er
 		state.Hint = "没有拼接到新内容，当前只有第一屏"
 	}
 	var openErr error
+	var ed *editor
 	mygo.RunOnMain(func() {
 		if j.ctx.Err() != nil {
 			return
 		}
-		ed := newEditor(state, img, s.Submit, j.stop)
+		ed = newEditor(state, img, s.Submit, j.stop)
 		w := mygo.NewWindow(pickerOptions(ed.view))
 		s.pickerWindow = w
 		w.OnClose(s.closeTools)
@@ -140,11 +141,57 @@ func (s *Studio) pick(j *job, img image.Image, initialHeight int) (selection, er
 	if openErr != nil {
 		return selection{}, openErr
 	}
-	select {
-	case <-j.ctx.Done():
-		return selection{}, context.Canceled
-	case r := <-j.selection:
-		return r, nil
+	return s.awaitSelection(j, ed, s.showOCRSelection)
+}
+
+func (s *Studio) awaitSelection(j *job, ed *editor, show func(*editor, string, func(bool)) error) (selection, error) {
+	for {
+		select {
+		case <-j.ctx.Done():
+			return selection{}, context.Canceled
+		case r := <-j.selection:
+			if r.action != "ocr" {
+				return r, nil
+			}
+			// Only an explicit copy finishes the capture. Closing the panel
+			// returns to the same selection, including annotations and undo.
+			text, err := extractText(j.ctx, r.crop(ed.src))
+			if err == nil {
+				done := make(chan bool, 1)
+				mygo.RunOnMain(func() {
+					if j.ctx.Err() != nil {
+						return
+					}
+					ed.notice = ""
+					ed.surface.Repaint()
+					err = show(ed, text, func(copied bool) { done <- copied })
+				})
+				if err == nil {
+					select {
+					case <-j.ctx.Done():
+						return selection{}, context.Canceled
+					case copied := <-done:
+						if copied {
+							return selection{action: "ocr"}, nil
+						}
+					}
+				}
+			}
+			mygo.RunOnMain(func() {
+				if j.ctx.Err() != nil {
+					return
+				}
+				s.mu.Lock()
+				j.picker = ed.state.Picker
+				s.mu.Unlock()
+				ed.finished = false
+				if err != nil {
+					ed.notice = err.Error()
+				}
+				ed.surface.Focus()
+				ed.surface.Repaint()
+			})
+		}
 	}
 }
 
@@ -244,6 +291,9 @@ func (s *Studio) screenshot(j *job) (Result, error) {
 	}
 	if j.ctx.Err() != nil {
 		return Result{}, j.ctx.Err()
+	}
+	if p.action == "ocr" {
+		return Result{Message: "文字已复制"}, nil
 	}
 	if p.action == "pin" {
 		return j.pinSelection(shot, p, scroll || j.source != ""), nil
