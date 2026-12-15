@@ -62,6 +62,20 @@ func TestScrollStitches(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkMatchScroll(b *testing.B) {
+	doc := document(760, 1400, true)
+	prev, cur := make([]scanRow, 1080), make([]scanRow, 1080)
+	describe(scrollView(doc, 0, 1080, 42, 16), prev)
+	describe(scrollView(doc, 161, 1080, 42, 16), cur)
+	var matcher rowMatcher
+	b.ReportAllocs()
+	for b.Loop() {
+		if shift, _, status := matcher.match(prev, cur); shift != 161 || status != appended {
+			b.Fatal(shift, status)
+		}
+	}
+}
 func TestScrollRecovery(t *testing.T) {
 	doc := document(321, 2000, true)
 	view := func(offset int) *image.RGBA { return scrollView(doc, offset, 480, 40, 28) }

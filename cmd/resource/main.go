@@ -12,6 +12,8 @@ import (
 	"github.com/tc-hib/winres"
 	"github.com/tc-hib/winres/version"
 	"golang.org/x/image/draw"
+
+	"jietuluping/internal/release"
 )
 
 func check(err error) {
@@ -65,8 +67,8 @@ func main() {
 	check(vi.Set(0x804, version.ProductName, "拾帧"))
 	check(vi.Set(0x804, version.FileDescription, "拾帧 · 截图与录屏"))
 	check(vi.Set(0x804, version.OriginalFilename, "拾帧-原生版.exe"))
-	vi.SetFileVersion("2.0.1")
-	vi.SetProductVersion("2.0.1")
+	vi.SetFileVersion(release.Version)
+	vi.SetProductVersion(release.Version)
 	rs.SetVersionInfo(vi)
 	out, err := os.Create("resources_windows_amd64.syso")
 	check(err)

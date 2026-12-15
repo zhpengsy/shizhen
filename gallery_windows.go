@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"image"
 	"math"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -35,33 +34,50 @@ func (d *dashboard) loadGallery() {
 	ctx, cancel := context.WithCancel(context.Background())
 	d.stopLoading = cancel
 	history := d.page.Peek() == "history"
+	folder := d.s.config().Folder
+	// Snapshot on the UI thread. Switching pages should not start another
+	// process for a movie whose thumbnail is already displayed.
+	cached := make(map[Item]*ui.Bitmap)
+	if d.posterFolder == folder {
+		for _, item := range d.items.Peek() {
+			if poster := d.posters[item.Name]; poster != nil && poster.Peek() != nil {
+				cached[item] = poster.Peek()
+			}
+		}
+	}
 	go func() {
-		items, err := d.s.Recent()
+		items, err := recentFiles(ctx, folder)
 		if ctx.Err() != nil {
 			return
+		}
+		visible := items
+		if !history {
+			visible = items[:min(4, len(items))]
 		}
 		w.Update(func() {
 			if ctx.Err() != nil || epoch != d.epoch {
 				return
 			}
 			d.check(err)
-			d.posters = make(map[string]*ui.Signal[*ui.Bitmap])
-			for _, item := range items {
-				d.posters[item.Name] = ui.NewSignal[*ui.Bitmap](nil)
+			d.posterFolder = folder
+			d.posters = make(map[string]*ui.Signal[*ui.Bitmap], len(visible))
+			for _, item := range visible {
+				d.posters[item.Name] = ui.NewSignal(cached[item])
 			}
 			d.items.Set(items)
 		})
-		visible := items
-		if !history {
-			visible = items[:min(4, len(items))]
-		}
 		// Images can be decoded locally. A single, short-lived decoder serves
 		// all visible movies, without pinning a video device in the tray.
 		var movies []string
+		decoded := false
 		for _, item := range visible {
 			if ctx.Err() != nil {
 				return
 			}
+			if cached[item] != nil {
+				continue
+			}
+			decoded = true
 			path, err := d.s.file(item.Name)
 			if err != nil {
 				continue
@@ -70,7 +86,7 @@ func (d *dashboard) loadGallery() {
 				movies = append(movies, path)
 				continue
 			}
-			still, err := thumbnail(path)
+			still, err := thumbnail(ctx, path)
 			if err != nil || ctx.Err() != nil {
 				continue
 			}
@@ -91,7 +107,7 @@ func (d *dashboard) loadGallery() {
 			})
 		})
 		// A long PNG can be much bigger than the visible thumbnails.
-		if len(visible) > 0 && ctx.Err() == nil {
+		if decoded && ctx.Err() == nil {
 			mygo.RunOnMain(func() {
 				if epoch == d.epoch {
 					d.s.releaseWhenIdle()
@@ -116,7 +132,7 @@ func posterFrame(path string) *ui.YUVImage {
 
 func writePosters(in *json.Decoder, out *json.Encoder) {
 	var paths []string
-	if in.Decode(&paths) != nil || len(paths) > 40 {
+	if in.Decode(&paths) != nil || len(paths) > recentLimit {
 		return
 	}
 	for _, path := range paths {
@@ -269,11 +285,20 @@ func (d *dashboard) stopPreview() {
 	}
 }
 func (d *dashboard) closePlayer() {
+	if d.s.main != nil && (d.player != nil || d.still != nil) {
+		d.s.releaseWhenIdle()
+	}
 	if d.player != nil {
 		d.player.Close()
 		d.player = nil
 	}
 	d.preview = nil
+	d.still = nil
+	if d.copying {
+		d.copying = false
+		d.message("")
+	}
+	d.previewFailed = false
 	d.strips = nil
 }
 func (d *dashboard) showPreview(item Item) {
@@ -283,6 +308,8 @@ func (d *dashboard) showPreview(item Item) {
 	}
 	d.closePlayer()
 	d.cancelLoading()
+	ctx, cancel := context.WithCancel(context.Background())
+	d.stopLoading = cancel
 	epoch := d.epoch
 	d.file = item
 	d.backPage = d.page.Peek()
@@ -291,35 +318,37 @@ func (d *dashboard) showPreview(item Item) {
 	// File IO and GIF expansion can take time. An outdated decoder must
 	// never replace a later preview or start sound after hiding the app.
 	go func() {
-		var still image.Image
-		var dec ui.VideoDecoder
+		var still *image.RGBA
+		var dec *gifPreview
 		var err error
 		switch filepath.Ext(path) {
 		case ".gif":
-			var data []byte
-			data, err = os.ReadFile(path)
-			if err == nil {
-				dec, err = ui.NewGIFDecoder(data)
-			}
+			dec, err = openGIF(ctx, path)
 		case ".mp4":
 		default:
-			still, err = readFirstFrame(path)
+			var img image.Image
+			img, err = decodeStill(ctx, path)
+			if err == nil && ctx.Err() == nil {
+				still = rgbaView(img, img.Bounds())
+			}
 		}
 		w.Update(func() {
 			if d.epoch != epoch || d.page.Peek() != "preview" {
+				if dec != nil {
+					dec.Close()
+				}
 				return
 			}
 			if err == nil {
 				switch {
 				case still != nil:
+					d.still = still
 					size := still.Bounds().Size()
-					if crop, ok := still.(interface {
-						SubImage(image.Rectangle) image.Image
-					}); ok && size.Y > 640 && size.Y > size.X*3/2 {
+					if size.Y > 640 && size.Y > size.X*3/2 {
 						// Tall captures exceed the hardware texture limit on
 						// many systems. Keep each strip independently drawable.
 						for y := 0; y < size.Y; y += 2048 {
-							sub := crop.SubImage(image.Rect(0, y, size.X, min(size.Y, y+2048)))
+							sub := rgbaView(still, image.Rect(0, y, size.X, min(size.Y, y+2048)))
 							d.strips = append(d.strips, ui.NewBitmap(sub))
 						}
 					} else {
@@ -329,18 +358,47 @@ func (d *dashboard) showPreview(item Item) {
 					d.player, err = ui.NewVideoPlayer(dec)
 					if err == nil {
 						d.player.SetLoop(true).SetMuted(true)
+					} else {
+						dec.Close()
 					}
 				default:
 					d.player, err = video.Open(path)
 				}
 			}
-			if err != nil {
-				d.message("预览失败，可使用系统应用打开")
-			}
+			d.previewFailed = err != nil
 			d.revision.Set(d.revision.Peek() + 1)
 		})
 	}()
 }
+
+// Encode exactly the pixels being viewed, off the UI thread. A preview
+// that was closed or replaced must not overwrite a later clipboard entry.
+func (d *dashboard) copyPreview(send func([]byte) error) {
+	if d.copying || d.still == nil {
+		return
+	}
+	d.copying = true
+	d.message("正在复制…")
+	img, w, epoch := d.still, d.s.main, d.epoch
+	go func() {
+		var data bytes.Buffer
+		err := encodeImage(&data, img, "png")
+		w.Update(func() {
+			if epoch != d.epoch || d.still != img {
+				return
+			}
+			d.copying = false
+			if err == nil {
+				err = send(data.Bytes())
+			}
+			if d.check(err) {
+				d.message("图片已复制")
+			}
+			d.s.releaseWhenIdle()
+		})
+	}()
+}
+
 func (d *dashboard) previewView() {
 	item := d.file
 	ui.Column().Style(st.Grow(1), st.Padding(0, 24, 18, 24), st.Gap(12)).Children(func() {
@@ -362,6 +420,8 @@ func (d *dashboard) previewView() {
 					})
 				} else if still != nil {
 					ui.Image(still).Fit(ui.Contain).Style(st.Size(st.Fill))
+				} else if d.previewFailed {
+					ui.Text("无法预览此文件，请点击下方“打开”使用系统应用查看").Style(st.TextColor(white))
 				} else {
 					ui.Text("正在载入预览…").Style(st.TextColor(white))
 				}
@@ -399,12 +459,10 @@ func (d *dashboard) previewView() {
 			actionButton("打开", "external", false, func() { d.check(d.s.OpenFile(item.Name)) })
 			actionButton("定位", "folder", false, func() { d.check(d.s.Reveal(item.Name)) })
 			if isScreenshot(item.Name) {
-				actionButton("复制", "copy", false, func() {
-					if d.check(d.s.CopyImage(item.Name)) {
-						d.message("图片已复制")
-					}
+				ui.Show(func() bool { d.revision.Get(); return d.still != nil }, func() {
+					actionButton("复制", "copy", false, func() { d.copyPreview(copyEncodedPNG) })
+					actionButton("编辑", "pen", true, func() { d.check(d.s.Edit(item.Name)) })
 				})
-				actionButton("编辑", "pen", true, func() { d.check(d.s.Edit(item.Name)) })
 			}
 		})
 	})

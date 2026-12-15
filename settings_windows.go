@@ -7,6 +7,8 @@ import (
 
 	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"jietuluping/internal/release"
 )
 
 func sectionTitle(title string) {
@@ -93,7 +95,7 @@ func (d *dashboard) settingsView() {
 		})
 		rule()
 		ui.Row().Style(st.Align(st.Center), st.Gap(12)).Children(func() {
-			ui.Text("拾帧 2.0.1  ·  Windows 原生版").Style(st.TextColor(muted), st.FontSize(13))
+			ui.Text("拾帧 "+release.Version+"  ·  Windows 原生版").Style(st.TextColor(muted), st.FontSize(13))
 			spacer()
 			actionButton("开源许可", "info", false, func() { d.goPage("license") })
 			actionButton("退出拾帧", "", false, d.s.Quit)

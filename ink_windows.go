@@ -323,12 +323,20 @@ func (m *mark) hit(pt image.Point, tol int) bool {
 	}
 	q := pt.Sub(m.shift)
 	if m.pixels != nil {
-		for _, tile := range m.pixels.tiles {
-			clip := image.Rect(q.X-tol, q.Y-tol, q.X+tol+1, q.Y+tol+1).Intersect(tile.rgba.Rect)
-			for y := clip.Min.Y; y < clip.Max.Y; y++ {
-				for x := clip.Min.X; x < clip.Max.X; x++ {
-					if tile.rgba.RGBAAt(x, y).A != 0 {
-						return true
+		// Look up just the patches under the pointer, even for long strokes.
+		probe := image.Rect(q.X-tol, q.Y-tol, q.X+tol+1, q.Y+tol+1).Intersect(m.pixels.bounds)
+		for ty := probe.Min.Y / patchSize * patchSize; ty < probe.Max.Y; ty += patchSize {
+			for tx := probe.Min.X / patchSize * patchSize; tx < probe.Max.X; tx += patchSize {
+				tile := m.pixels.tiles[image.Pt(tx, ty)]
+				if tile == nil {
+					continue
+				}
+				clip := probe.Intersect(tile.rgba.Rect)
+				for y := clip.Min.Y; y < clip.Max.Y; y++ {
+					for x := clip.Min.X; x < clip.Max.X; x++ {
+						if tile.rgba.RGBAAt(x, y).A != 0 {
+							return true
+						}
 					}
 				}
 			}
@@ -402,21 +410,24 @@ func (m *mark) draw(p *ui.Painter, visible image.Rectangle) {
 func paintInk(out *image.RGBA, marks []*mark, area image.Rectangle) {
 	for y := area.Min.Y; y < area.Max.Y; y += 1024 {
 		for x := area.Min.X; x < area.Max.X; x += 2048 {
-			r := image.Rect(x, y, x+2048, y+1024).Intersect(area)
-			active := false
+			tile := image.Rect(x, y, x+2048, y+1024).Intersect(area)
+			var r image.Rectangle
 			for _, m := range marks {
-				if m.bounds().Inset(-m.width - 2).Overlaps(r) {
-					active = true
+				part := m.bounds().Inset(-m.width - 2).Intersect(tile)
+				// Text hit bounds are approximate. Keep all glyph overhangs.
+				if m.kind == "text" && !part.Empty() {
+					r = tile
 					break
 				}
+				r = r.Union(part)
 			}
-			if !active {
+			if r.Empty() {
 				continue
 			}
 			layer := ui.Render(func() {
 				ui.Current().Root().Style(st.Background(st.RGBA(0, 0, 0, 0)))
 				ui.Box().Style(st.Size(st.Fill)).Draw(func(p *ui.Painter, _ ui.Rect) {
-					p.Transform(ui.Matrix{A: 1, D: 1, X: -float32(x), Y: -float32(y)}, func() {
+					p.Transform(ui.Matrix{A: 1, D: 1, X: -float32(r.Min.X), Y: -float32(r.Min.Y)}, func() {
 						for _, m := range marks {
 							m.draw(p, r)
 						}

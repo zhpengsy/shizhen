@@ -144,7 +144,7 @@ func TestGIFRecording(t *testing.T) {
 		case 2:
 			time.AfterFunc(350*time.Millisecond, func() { toggle <- struct{}{} })
 		}
-	}, func() ([]byte, error) {
+	}, nil, func() ([]byte, error) {
 		frames++
 		raw[0] = byte(frames * 70)
 		if frames == 3 {

@@ -87,8 +87,8 @@ func TestScrollControls(t *testing.T) {
 	defer stop()
 	j := &job{kind: "shot", ctx: ctx, stop: stop, finishScroll: make(chan struct{}, 1), toggle: make(chan struct{}, 1)}
 	s := &Studio{keys: map[string]string{"shot": "F3"}}
-	if s.trayMenu().ItemByID("scroll") == nil {
-		t.Fatal("missing tray shortcut")
+	if menu := s.trayMenu(); menu.ItemByID("scroll") != nil || menu.ItemByID("shot") == nil {
+		t.Fatal("long screenshots should start only after a screenshot selection")
 	}
 	s.job = j
 	s.ToggleScroll()
@@ -240,7 +240,7 @@ func TestNativeTray(t *testing.T) {
 		out   Result
 	}{
 		{unfocused, "region", Result{Message: "图片已复制到剪贴板"}},
-		{foreground, "scroll", out},
+		{foreground, "region", out},
 		{foreground, "full", Result{}}, // Esc
 	} {
 		mygo.RunOnMain(func() {

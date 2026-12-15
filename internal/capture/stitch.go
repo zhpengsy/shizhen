@@ -64,8 +64,8 @@ func distance(a, b [3]byte) int {
 // whitespace, or an animated badge must not veto an entire row of text.
 type anchor struct{ y, x int }
 
-func anchors(old, cur []scanRow) (out []anchor, changed int) {
-	out = make([]anchor, 0, len(cur)*3)
+func anchors(old, cur []scanRow, out []anchor) ([]anchor, int) {
+	changed := 0
 	for y := 0; y < len(cur)-2; y++ {
 		a, b, c := &old[y], &cur[y], &cur[y+2]
 		rowChange := 0
@@ -120,13 +120,26 @@ type candidate struct {
 	shift, score int
 }
 
+// A session compares many frames of the same height. Keep its scratch
+// space local to the stitcher so repeated motion needs no extra garbage.
+type rowMatcher struct {
+	probes []anchor
+	counts []int
+	hits   []int
+	best   [10]candidate
+}
+
 // Rank by the fraction of agreeing features in the actual overlap. Raw
 // vote counts strongly prefer small, incorrect offsets in repeated lists.
-func candidates(old, cur []scanRow, probes []anchor) ([]candidate, []anchor) {
+func (m *rowMatcher) candidates(old, cur []scanRow, probes []anchor) ([]candidate, []anchor) {
 	h := len(cur)
 	maxShift := h - max(28, h/12)
-	votes := make([]int, 2*h+1)
-	prefix := make([]int, h+1)
+	if len(m.counts) != 3*h+2 {
+		m.counts = make([]int, 3*h+2)
+	} else {
+		clear(m.counts)
+	}
+	votes, prefix := m.counts[:2*h+1], m.counts[2*h+1:]
 	var tested, matched [samples / blockWidth]int
 	step := max(1, (len(probes)+255)/256)
 	for i := 0; i < len(probes); i += step {
@@ -147,7 +160,7 @@ func candidates(old, cur []scanRow, probes []anchor) ([]candidate, []anchor) {
 	for i := 1; i < len(prefix); i++ {
 		prefix[i] += prefix[i-1]
 	}
-	top := make([]candidate, 0, 10)
+	top := m.best[:0]
 	for i, n := range votes {
 		if n < 4 {
 			continue
@@ -217,11 +230,15 @@ func verify(old, cur []scanRow, probes []anchor, shift int, hits []int) (score, 
 	return n * 1000 / (span + 3), hits[n/2]
 }
 
-func matchRows(old, cur []scanRow) (shift, seam int, status scrollStatus) {
+func (m *rowMatcher) match(old, cur []scanRow) (shift, seam int, status scrollStatus) {
 	if slices.Equal(old, cur) {
 		return 0, 0, unchanged
 	}
-	probes, changed := anchors(old, cur)
+	if m.probes == nil {
+		m.probes = make([]anchor, 0, 3*len(cur))
+	}
+	probes, changed := anchors(old, cur, m.probes[:0])
+	m.probes = probes
 	h := len(cur)
 	if len(probes) < 5 {
 		if changed > h/6 {
@@ -229,11 +246,11 @@ func matchRows(old, cur []scanRow) (shift, seam int, status scrollStatus) {
 		}
 		return 0, 0, unchanged
 	}
-	top, probes := candidates(old, cur, probes)
-	hits := make([]int, 0, len(probes))
+	top, probes := m.candidates(old, cur, probes)
+	m.hits = slices.Grow(m.hits[:0], len(probes))
 	best := 0
 	for i, c := range top {
-		score, cut := verify(old, cur, probes, c.shift, hits)
+		score, cut := verify(old, cur, probes, c.shift, m.hits)
 		top[i].score = score
 		if score > best {
 			best, shift, seam = score, c.shift, cut
@@ -259,6 +276,7 @@ func matchRows(old, cur []scanRow) (shift, seam int, status scrollStatus) {
 type stitcher struct {
 	image      *image.RGBA
 	prev, next []scanRow
+	matcher    rowMatcher
 }
 
 func newStitcher(first *image.RGBA) *stitcher {
@@ -274,7 +292,7 @@ func newStitcher(first *image.RGBA) *stitcher {
 // add copies only the tail. The input frame can be reused immediately.
 func (s *stitcher) add(frame *image.RGBA) scrollStatus {
 	describe(frame, s.next)
-	d, y, status := matchRows(s.prev, s.next)
+	d, y, status := s.matcher.match(s.prev, s.next)
 	if status != appended {
 		return status
 	}

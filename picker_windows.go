@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/draw"
 	"math"
 	"slices"
 	"strconv"
@@ -50,6 +49,7 @@ type gesture struct {
 }
 type editField struct {
 	kind  string
+	field *ui.TextInputElement
 	pos   image.Point
 	rect  ui.Rect
 	value *ui.Signal[string]
@@ -103,18 +103,11 @@ func newEditor(state ToolState, src image.Image, submit func(Choice) error, canc
 	}
 	return e
 }
-func (e *editor) areaOnly() bool { return e.state.Kind == "video" || e.state.ScrollPick }
 func (e *editor) allowScroll() bool {
 	return !e.state.Existing && !e.state.Long && e.state.Kind == "shot"
 }
 func (e *editor) confirm() string {
-	if e.state.Kind == "video" {
-		return "record"
-	}
-	if e.state.ScrollPick {
-		return "scroll"
-	}
-	return "finish"
+	return pick(e.state.Kind == "video", "record", "finish")
 }
 func (e *editor) view() {
 	ui.Box().Style(st.Size(st.Fill)).Children(func() {
@@ -163,6 +156,7 @@ func (e *editor) view() {
 					st.FontWeight(st.Semibold), st.Padding(4)).AutoFocus()
 			} else {
 				t := ui.TextInput(f.value).OnSubmit(func() { e.endInput(true) })
+				f.field = t
 				t.OnTextKey(func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEscape {
 						e.endInput(false)
@@ -222,7 +216,7 @@ func (e *editor) snap(pt image.Point, alt bool) {
 		return
 	}
 	for _, w := range e.state.Windows {
-		if pt.In(w.rect()) && (!e.state.ScrollPick || w.W >= 64 && w.H >= 96) {
+		if pt.In(w.rect()) {
 			e.hover = w.rect().Intersect(e.src.Bounds())
 			return
 		}
@@ -334,11 +328,12 @@ func (e *editor) beginText(pt image.Point, index int) {
 	e.hasTip = false
 	e.cursor.Set(st.CursorDefault)
 }
-func (e *editor) endInput(apply bool) {
+func (e *editor) endInput(apply bool) bool {
 	f := e.input.Peek()
 	if f == nil {
-		return
+		return true
 	}
+	e.notice = ""
 	v := strings.TrimSpace(f.value.Peek())
 	if apply && f.kind == "text" {
 		if v != "" {
@@ -364,15 +359,18 @@ func (e *editor) endInput(apply bool) {
 		}
 		if err != nil || size.X < 64 || size.Y < 64 || size.X > e.src.Bounds().Dx() || size.Y > e.src.Bounds().Dy() {
 			e.notice = "录制尺寸至少 64 × 64，且不能超出屏幕"
-		} else {
-			size.X -= size.X % 2
-			size.Y -= size.Y % 2
-			e.area = bounded(image.Rectangle{Min: e.area.Min, Max: e.area.Min.Add(size)}, e.src.Bounds())
+			f.field.Focus()
+			e.surface.Repaint()
+			return false
 		}
+		size.X -= size.X % 2
+		size.Y -= size.Y % 2
+		e.area = bounded(image.Rectangle{Min: e.area.Min, Max: e.area.Min.Add(size)}, e.src.Bounds())
 	}
 	e.input.Set(nil)
 	e.surface.Focus()
 	e.surface.Repaint()
+	return true
 }
 func (e *editor) target(x, y float32) *hitTarget {
 	for i := len(e.targets) - 1; i >= 0; i-- {
@@ -403,8 +401,11 @@ func (e *editor) command(key string) {
 		e.area = image.Rectangle{}
 		e.hover = image.Rectangle{}
 		e.tool, e.manual, e.focus = "cursor", nil, -1
+		e.hasTip = false
+		e.cursor.Set(st.CursorCrosshair)
 	case "full":
 		e.whole()
+		e.move(e.tip.X, e.tip.Y, 0)
 	case "fit":
 		e.fit = !e.fit
 		e.offset = 0
@@ -427,6 +428,8 @@ func (e *editor) command(key string) {
 			e.weight, _ = strconv.Atoi(key[6:])
 		default:
 			e.tool, e.focus = key, -1
+			// Keyboard tool switches have no pointer event to refresh the tip.
+			e.move(e.tip.X, e.tip.Y, 0)
 		}
 	}
 	e.surface.Repaint()
@@ -468,7 +471,7 @@ func (e *editor) key(k ui.KeyEvent) bool {
 		e.surface.Repaint()
 		return true
 	}
-	if e.areaOnly() {
+	if e.state.Kind == "video" {
 		return false
 	}
 	key := map[ui.Key]string{ui.KeyV: "cursor", ui.KeyR: "box", ui.KeyO: "ellipse", ui.KeyA: "arrow", ui.KeyP: "pen",
@@ -559,9 +562,13 @@ func (e *editor) pointer(ev ui.PointerEvent) {
 	e.tip = pointF(x, y)
 	switch ev.Kind {
 	case ui.PointerPress:
-		if e.input.Peek() != nil {
-			e.endInput(true)
-			if h := e.target(x, y); h != nil && h.key != "" {
+		if f := e.input.Peek(); f != nil {
+			h := e.target(x, y)
+			discard := f.kind != "text" && h != nil && (h.key == "close" || h.key == "reset" || h.key == "full")
+			if !e.endInput(!discard) {
+				return
+			}
+			if h != nil && h.key != "" {
 				e.command(h.key)
 			}
 			return
@@ -580,7 +587,15 @@ func (e *editor) pointer(ev ui.PointerEvent) {
 			}
 			g.action, g.bar = h.key, e.bar
 			if h.key == "range" {
+				// Keep the exact grab point on the thumb while dragging.
+				thumb := e.scrollThumb(h.rect)
+				grab := thumb.H / 2
+				if inside(thumb, x, y) {
+					grab = y - thumb.Y
+				}
 				g.bar = h.rect
+				g.bar.Y += grab
+				g.bar.H = max(1, h.rect.H-thumb.H)
 			}
 		} else if edge := e.edge(x, y); edge != "" {
 			e.focus = -1
@@ -608,6 +623,7 @@ func (e *editor) pointer(ev ui.PointerEvent) {
 		} else if e.tool == "number" {
 			e.add(e.makeMark(pt))
 			e.hasTip = false
+			e.cursor.Set(st.CursorCrosshair)
 			e.surface.Repaint()
 			return
 		} else {
@@ -637,7 +653,7 @@ func (e *editor) pointer(ev ui.PointerEvent) {
 			if m.pixels != nil {
 				m.pixels.seal()
 			}
-			if m.pixels != nil || m.from != m.to {
+			if m.pixels != nil || (m.from != m.to && (m.rectMask == nil || !m.bounds().Empty())) {
 				e.add(m)
 			}
 		case "object":
@@ -729,19 +745,7 @@ func (e *editor) drawSource(p *ui.Painter, visible image.Rectangle) {
 			pos := image.Pt(x, y)
 			r := image.Rect(x, y, x+dim, y+dim).Intersect(bounds)
 			if e.sourceTiles[pos] == nil {
-				img := e.src
-				if r != bounds {
-					if sub, ok := img.(interface {
-						SubImage(image.Rectangle) image.Image
-					}); ok {
-						img = sub.SubImage(r)
-					} else {
-						tile := image.NewRGBA(image.Rectangle{Max: r.Size()})
-						draw.Draw(tile, tile.Rect, img, r.Min, draw.Src)
-						img = tile
-					}
-				}
-				e.sourceTiles[pos] = ui.NewBitmap(img).Pixelated()
+				e.sourceTiles[pos] = ui.NewBitmap(rgbaView(e.src, r)).Pixelated()
 			}
 			p.Image(e.sourceTiles[pos], e.project(r), ui.FillBox)
 		}
@@ -814,10 +818,10 @@ func (e *editor) paint(p *ui.Painter, r ui.Rect) {
 	if e.long {
 		e.longControls(p)
 	}
-	if e.notice != "" || e.area.Empty() && e.areaOnly() {
+	if e.notice != "" || e.area.Empty() && e.state.Kind == "video" {
 		t := e.notice
 		if t == "" {
-			t = pick(e.state.ScrollPick, "框选需要滚动的内容", "框选录制区域") + "   ·   Esc 取消"
+			t = "框选录制区域   ·   Esc 取消"
 		}
 		b := box(work.X+work.W/2-190, work.Y+18, 380, 34)
 		if e.long {

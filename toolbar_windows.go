@@ -96,7 +96,8 @@ var toolHints = map[string]string{
 
 func (e *editor) toolbar(p *ui.Painter, a, work ui.Rect) {
 	keys := []string{"drag"}
-	if !e.areaOnly() {
+	video := e.state.Kind == "video"
+	if !video {
 		keys = append(keys, "cursor", "box", "ellipse", "arrow", "pen", "highlighter", "mosaic", "text", "number", "|", "undo", "redo")
 		if e.focus >= 0 {
 			keys = append(keys, "trash")
@@ -107,10 +108,7 @@ func (e *editor) toolbar(p *ui.Painter, a, work ui.Rect) {
 		}
 		keys = append(keys, "save", "copy")
 	} else {
-		if e.state.Kind == "video" {
-			keys = append(keys, "width", "×", "height", "|")
-		}
-		keys = append(keys, "full")
+		keys = append(keys, "width", "×", "height", "|", "full")
 	}
 	keys = append(keys, "reset", "close", e.confirm())
 	stride := func(k string) float32 {
@@ -123,10 +121,6 @@ func (e *editor) toolbar(p *ui.Painter, a, work ui.Rect) {
 			return 57
 		case "record":
 			return pick(e.state.GIF, float32(87), float32(81))
-		case "scroll":
-			if e.state.ScrollPick {
-				return 89
-			}
 		}
 		return 26
 	}
@@ -135,7 +129,7 @@ func (e *editor) toolbar(p *ui.Painter, a, work ui.Rect) {
 		width += stride(k)
 	}
 	ratio := min(float32(1), (work.W-24)/width)
-	showPalette := !e.areaOnly() && e.tool != "cursor"
+	showPalette := !video && e.tool != "cursor"
 	bar, palette := e.toolPosition(a, work, width*ratio+8, 34, pick(showPalette, float32(36), 0))
 	e.bar = bar
 	floating(p, bar)
@@ -186,8 +180,8 @@ func (e *editor) toolbar(p *ui.Painter, a, work ui.Rect) {
 		if key == e.confirm() {
 			p.Fill(bg, blue, 6)
 			icon, c = "check", white
-			if e.areaOnly() {
-				label(p, b, pick(e.state.ScrollPick, "开始长截图", pick(e.state.GIF, "录制 GIF", "开始录制")), 13, white, true)
+			if video {
+				label(p, b, pick(e.state.GIF, "录制 GIF", "开始录制"), 13, white, true)
 				e.targetBox(key, title, b)
 				continue
 			}
@@ -274,8 +268,12 @@ func (e *editor) longControls(p *ui.Painter) {
 	if e.limit > 0 {
 		track := box(e.viewport.X+e.viewport.W+14, e.clip.Y, 12, e.clip.H)
 		p.Fill(track, muted, 6)
-		h := max(24, track.H*track.H/e.viewport.H)
-		p.Fill(box(track.X, track.Y+(track.H-h)*e.offset/e.limit, track.W, h), white, 6)
+		p.Fill(e.scrollThumb(track), white, 6)
 		e.targetBox("range", "", track)
 	}
+}
+
+func (e *editor) scrollThumb(track ui.Rect) ui.Rect {
+	h := min(track.H, max(24, track.H*track.H/e.viewport.H))
+	return box(track.X, track.Y+(track.H-h)*e.offset/e.limit, track.W, h)
 }

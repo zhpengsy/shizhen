@@ -1,6 +1,7 @@
 package main
 
 import (
+	"image"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ type dashboard struct {
 	revision          *ui.Signal[int]
 	items             *ui.Signal[[]Item]
 	posters           map[string]*ui.Signal[*ui.Bitmap]
+	posterFolder      string
 	epoch             int
 	stopLoading       func()
 	toastTimer        *time.Timer
@@ -26,6 +28,9 @@ type dashboard struct {
 	keyChoice         *ui.Signal[string]
 	player            *ui.VideoPlayer
 	preview           *ui.Bitmap
+	still             *image.RGBA
+	copying           bool
+	previewFailed     bool
 	strips            []*ui.Bitmap
 	file              Item
 	backPage          string
@@ -79,9 +84,7 @@ func (d *dashboard) back() {
 		}
 	case "shortcut", "license":
 		d.goPage("settings")
-	case "history":
-		d.goPage("home")
-	case "settings":
+	case "history", "settings":
 		d.open(false)
 	}
 }
@@ -261,11 +264,7 @@ func (d *dashboard) panel(mode string, o Options) {
 				})
 			}
 			row("region", pick(rec, "录屏范围", "截图范围"), func() {
-				if rec {
-					segments(area, []string{"region", "full"}, []string{"框选区域", "全屏"}, nil, changeArea)
-				} else {
-					segments(area, []string{"region", "scroll", "full"}, []string{"框选区域", "长截图", "全屏"}, nil, changeArea)
-				}
+				segments(area, []string{"region", "full"}, []string{"框选区域", "全屏"}, nil, changeArea)
 			})
 			rule()
 			if rec {
@@ -320,8 +319,6 @@ func (d *dashboard) panel(mode string, o Options) {
 			title, icon := "开始截图", "camera"
 			if rec {
 				title, icon = pick(area == "region", "选择录制区域", pick(gif, "录制全屏 GIF", "开始全屏录制")), "video"
-			} else if area == "scroll" {
-				title, icon = "选择长截图区域", "longShot"
 			}
 			clickRow(title, func() { d.check(d.s.Start(mode)) }).Style(st.Height(46), st.Width(st.Fill), st.Gap(8), st.Background(blue), st.Hover(st.Background(st.Hex("#1d52e4"))), st.Radius(11),
 				st.Shadow(st.BoxShadow{Y: 3, Blur: 9, Color: st.RGBA(43, 99, 242, .18)})).Children(func() {
@@ -351,13 +348,11 @@ func drawScene(p *ui.Painter, r ui.Rect, area string, rec, gif bool) {
 				p.Fill(box(x, y-pick(y > a.Y, float32(11), 0), 3, 14), white, 1)
 			}
 		}
-		if rec || area == "scroll" {
+		if rec {
 			b := box(a.X+w/2-42, a.Y+h-37, 84, 26)
 			p.Fill(b, st.RGBA(17, 32, 60, .8), 7)
-			if rec {
-				p.Fill(box(b.X+9, b.Y+9, 8, 8), coral, 4)
-			}
-			label(p, box(b.X+10, b.Y, 70, 26), pick(rec, pick(gif, "GIF · 无声", "REC"), "长截图"), 12, white, true)
+			p.Fill(box(b.X+9, b.Y+9, 8, 8), coral, 4)
+			label(p, box(b.X+10, b.Y, 70, 26), pick(gif, "GIF · 无声", "REC"), 12, white, true)
 		}
 		cursor := box(a.X+w-24, a.Y+h-24, 36, 36)
 		p.Icon(vectors()["cursor"], cursor, white)

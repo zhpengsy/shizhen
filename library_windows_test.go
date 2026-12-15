@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/gif"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -112,7 +115,7 @@ func TestPublishAndPreview(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		thumb, err := thumbnail(filepath.Join(dir, name))
+		thumb, err := thumbnail(t.Context(), filepath.Join(dir, name))
 		if err != nil || thumb.Bounds().Size() != decoded.Bounds().Size() {
 			t.Fatal("bad thumbnail", err)
 		}
@@ -130,6 +133,78 @@ func TestPublishAndPreview(t *testing.T) {
 		}
 	}
 
+}
+
+func TestScreenshotDestinations(t *testing.T) {
+	dir := t.TempDir()
+	unwritable := filepath.Join(dir, "file-not-directory")
+	if err := os.WriteFile(unwritable, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	src := pattern(54, 37).SubImage(image.Rect(7, 4, 39, 21))
+	busy := errors.New("busy")
+	for _, format := range []string{"png", "jpg"} {
+		opts := Options{Format: format, Copy: true}
+		var data []byte
+		send := func(b []byte) error {
+			data = b
+			return nil
+		}
+		out, err := outputScreenshot(unwritable, src, opts, false, send)
+		if err != nil || out.Name != "" || !strings.Contains(out.Warning, "已复制") {
+			t.Fatal("missing copy fallback", out, err)
+		}
+		img, kind, err := image.Decode(bytes.NewReader(data))
+		if err != nil || kind != "png" || img.Bounds().Size() != src.Bounds().Size() || img.At(0, 0) != src.At(7, 4) {
+			t.Fatal("bad clipboard crop", err)
+		}
+		fail := func([]byte) error { return busy }
+		if _, err := outputScreenshot(unwritable, src, opts, false, fail); !errors.Is(err, busy) {
+			t.Fatal("lost clipboard error", err)
+		}
+		out, err = outputScreenshot(dir, src, opts, false, fail)
+		if err != nil || out.Warning == "" || filepath.Ext(out.Name) != "."+format {
+			t.Fatal("lost saved file", out, err)
+		}
+		file, err := os.ReadFile(filepath.Join(dir, out.Name))
+		if err != nil || len(file) == 0 || (format == "png" && !bytes.Equal(file, data)) {
+			t.Fatal("bad saved file", err)
+		}
+		opts.Copy, data = false, nil
+		if _, err = outputScreenshot(unwritable, src, opts, false, send); err == nil || data != nil {
+			t.Fatal("save-only must not touch the clipboard", err)
+		}
+	}
+}
+
+func TestRecentBounded(t *testing.T) {
+	dir := t.TempDir()
+	name := func(i int) string { return fmt.Sprintf("拾帧_20260101_100000_%03d.png", i) }
+	for i := range 267 {
+		if err := os.WriteFile(filepath.Join(dir, name((i*83)%267)), []byte{1}, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, name(999)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	items, err := recentFiles(t.Context(), dir)
+	if err != nil || len(items) != recentLimit {
+		t.Fatal("wrong gallery count", len(items), err)
+	}
+	for i, item := range items {
+		if item.Name != name(266-i) || item.Size != 1 {
+			t.Fatal("wrong order or metadata", i, item)
+		}
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	if _, err := recentFiles(ctx, dir); !errors.Is(err, context.Canceled) {
+		t.Fatal("canceled gallery", err)
+	}
+	if list, err := recentFiles(t.Context(), filepath.Join(dir, "not-created-yet")); err != nil || len(list) > 0 {
+		t.Fatal("missing folder", err)
+	}
 }
 
 func saveTestGIF(t *testing.T, dir string) string {
@@ -161,14 +236,14 @@ func TestGIFLibrary(t *testing.T) {
 	if err != nil || len(items) != 1 || items[0].Name != name {
 		t.Fatal(items, err)
 	}
-	if s.Edit(name) == nil || s.CopyImage(name) == nil {
+	if _, err := s.readImage(name); s.Edit(name) == nil || err == nil {
 		t.Fatal("GIF treated as a still image")
 	}
 	path, err := s.file(name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	poster, err := thumbnail(path)
+	poster, err := thumbnail(t.Context(), path)
 	if err != nil || poster.Bounds().Size() != image.Pt(120, 80) {
 		t.Fatal("bad GIF poster", err)
 	}
@@ -206,6 +281,29 @@ func TestRecordingOptions(t *testing.T) {
 	o.GIFFPS, o.VideoFormat = 10, "../gif"
 	if o.valid() {
 		t.Fatal("invalid recording format")
+	}
+}
+
+func TestLegacyScrollPreset(t *testing.T) {
+	c := testConfig(t.TempDir())
+	c.Options.ShotArea = "scroll"
+	c.Options.VideoArea = "full"
+	c.Options.Format = "jpg"
+	c.Shortcuts = map[string]string{"shot": "Ctrl+Alt+A"}
+	if c.Options.valid() {
+		t.Fatal("scroll cannot be saved as a screenshot range")
+	}
+	data, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored config
+	if err := json.Unmarshal(data, &restored); err != nil {
+		t.Fatal(err)
+	}
+	c.Options.ShotArea = "region"
+	if !restored.Options.valid() || restored.Options != c.Options || restored.Folder != c.Folder || restored.Shortcuts["shot"] != c.Shortcuts["shot"] {
+		t.Fatal("legacy settings lost", restored)
 	}
 }
 

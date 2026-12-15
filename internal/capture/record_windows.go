@@ -53,14 +53,15 @@ func Record(ctx context.Context, opts Options, toggle <-chan struct{}, notify fu
 		return "", err
 	}
 	defer surface.close()
-	return recordFrames(ctx, opts, toggle, notify, func() ([]byte, error) {
+	return recordFrames(ctx, opts, toggle, notify, nil, func() ([]byte, error) {
 		return surface.pixels, surface.grab(opts.Cursor)
 	})
 }
 
 // Both encoders share the pause clock and capture cadence. GIF never opens
 // Media Foundation or an audio device, even if MP4 has sound enabled.
-func recordFrames(ctx context.Context, opts Options, toggle <-chan struct{}, notify func(Progress), grab func() ([]byte, error)) (warning string, err error) {
+func recordFrames(ctx context.Context, opts Options, toggle <-chan struct{}, notify func(Progress),
+	backend audiocapture.Backend, grab func() ([]byte, error)) (warning string, err error) {
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -103,7 +104,7 @@ func recordFrames(ctx context.Context, opts Options, toggle <-chan struct{}, not
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		audio, err = openAudio(opts.Audio)
+		audio, err = openAudio(opts.Audio, backend)
 		if err != nil {
 			return "", err
 		}
@@ -143,13 +144,19 @@ loop:
 				elapsed = pausedAt.Sub(begin)
 				ticker.Stop()
 				if audio != nil {
-					_ = audio.Pause()
+					if err = audio.Pause(); err != nil {
+						err = fmt.Errorf("无法暂停声音采集 (%w)", err)
+						break loop
+					}
 				}
 			} else {
 				begin = begin.Add(time.Since(pausedAt))
 				pausedAt = time.Time{}
 				if audio != nil {
-					_ = audio.Resume()
+					if err = audio.Resume(); err != nil {
+						err = fmt.Errorf("无法恢复声音采集 (%w)", err)
+						break loop
+					}
 				}
 				ticker.Reset(period)
 			}
@@ -204,7 +211,7 @@ loop:
 	return warning, sink.finish()
 }
 
-func openAudio(mode string) (*audiocapture.Recorder, error) {
+func openAudio(mode string, backend audiocapture.Backend) (*audiocapture.Recorder, error) {
 	if mode == "off" {
 		return nil, nil
 	}
@@ -212,7 +219,7 @@ func openAudio(mode string) (*audiocapture.Recorder, error) {
 		return nil, errors.New("请选择有效的声音来源")
 	}
 	rec, err := audiocapture.Open(audiocapture.Options{
-		SystemAudio: mode == "system", Format: audiocapture.PresetStudio,
+		SystemAudio: mode == "system", Format: audiocapture.PresetStudio, Backend: backend,
 	})
 	if err == nil {
 		if err = rec.Start(); err == nil {

@@ -54,7 +54,6 @@ func (s *Studio) trayMenu() *mygo.Menu {
 		}
 		items = append(items,
 			trayItem("shot", "截图", keys["shot"], func() { s.shortcut("shot") }),
-			trayItem("scroll", "截长图", "", func() { s.shortcut("scroll") }),
 			trayItem("video", recordLabel, keys["video"], func() { s.shortcut("video") }),
 			mygo.Separator(),
 			trayItem("folder", "打开保存目录", "", func() {

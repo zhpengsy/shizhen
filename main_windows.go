@@ -48,7 +48,6 @@ type ToolState struct {
 	Full       bool
 	Existing   bool
 	Copy       bool
-	ScrollPick bool
 	Long       bool
 	Hint       string
 	Warning    bool
@@ -271,15 +270,10 @@ func (s *Studio) Edit(name string) error {
 }
 
 func (s *Studio) start(kind, source string) error {
-	c := s.config()
-	if kind == "scroll" {
-		kind = "shot"
-		c.Options.ShotArea = "scroll"
-	}
 	if kind != "shot" && kind != "video" {
 		return errors.New("无效的捕获模式")
 	}
-	j := newJob(kind, source, c, mygo.Screen.CursorScreenPoint())
+	j := newJob(kind, source, s.config(), mygo.Screen.CursorScreenPoint())
 	s.mu.Lock()
 	if s.job != nil || s.quitting {
 		s.mu.Unlock()

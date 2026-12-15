@@ -98,9 +98,16 @@ func TestDashboard(t *testing.T) {
 	if d.s.config().Options.Format != "jpg" {
 		t.Fatal("format dropdown not saved", d.s.config())
 	}
-	click("长截图")
-	if d.s.config().Options.ShotArea != "scroll" {
-		t.Fatal("did not save")
+	if v.HasText("长截图") || v.HasText("选择长截图区域") || !v.HasText("开始截图") {
+		t.Fatal("unexpected screenshot mode", v.Texts())
+	}
+	click("全屏")
+	if d.s.config().Options.ShotArea != "full" {
+		t.Fatal("did not save full screen")
+	}
+	click("框选区域")
+	if d.s.config().Options.ShotArea != "region" || !v.HasText("开始截图") {
+		t.Fatal("did not restore region selection")
 	}
 	d.page.Set("settings")
 	v.Resize(824, 578)
@@ -183,6 +190,10 @@ func TestNativePicker(t *testing.T) {
 	v.Key(0, ui.KeyH)
 	v.Drag(pointF(205, 168), pointF(307, 168))
 	button(t, v, e, "mosaic")
+	v.Drag(pointF(350, 164), pointF(350, 210))
+	if len(e.marks) != 2 {
+		t.Fatal("empty mosaic entered the undo stack")
+	}
 	v.Drag(pointF(350, 164), pointF(472, 229))
 	button(t, v, e, "brush")
 	v.Drag(pointF(490, 230), pointF(605, 312))
@@ -191,6 +202,14 @@ func TestNativePicker(t *testing.T) {
 		t.Fatalf("brush preview %v marks %d", e.hasTip, len(e.marks))
 	}
 	snapshotTest(t, "editor", v.Image())
+	v.Key(0, ui.KeyV)
+	if e.hasTip {
+		t.Fatal("brush remained after switching to selection")
+	}
+	v.Key(0, ui.KeyP)
+	if !e.hasTip {
+		t.Fatal("keyboard shortcut did not show brush size")
+	}
 	v.Key(ui.Ctrl, ui.KeyZ)
 	if len(e.marks) != 3 {
 		t.Fatal("undo")
@@ -281,9 +300,15 @@ func TestNativeVideoArea(t *testing.T) {
 	}
 	button(t, v, e, "width")
 	v.Key(ui.Ctrl, ui.KeyA)
+	v.Type("99999")
+	button(t, v, e, "record")
+	if choice.Action != "" || e.input.Peek() == nil || e.notice == "" || e.area.Dx() != 748 {
+		t.Fatal("invalid width silently recorded the previous selection", choice, e.notice, e.area)
+	}
+	v.Key(ui.Ctrl, ui.KeyA)
 	v.Type("610")
 	v.Key(0, ui.KeyEnter)
-	if e.area.Dx() != 610 {
+	if e.area.Dx() != 610 || e.notice != "" || e.input.Peek() != nil {
 		t.Fatal(e.area, e.input.Peek())
 	}
 	snapshotTest(t, "area", v.Image())
@@ -302,6 +327,26 @@ func TestNativeLong(t *testing.T) {
 	v.Scroll(pointF(425, 346), 0, 520)
 	if e.offset == 0 {
 		t.Fatal("long image cannot scroll")
+	}
+	var track ui.Rect
+	for _, h := range e.targets {
+		if h.key == "range" {
+			track = h.rect
+		}
+	}
+	if track.H == 0 {
+		t.Fatal("no scrollbar")
+	}
+	thumb := e.scrollThumb(track)
+	grip := pointF(thumb.X+5, thumb.Y+thumb.H-3)
+	before := e.offset
+	v.ClickAt(grip)
+	if abs(round(e.offset-before)) > 1 {
+		t.Fatal("scrollbar jumped on press", before, e.offset)
+	}
+	v.Drag(grip, pointF(grip.X, track.Y+track.H-1))
+	if e.offset != e.limit {
+		t.Fatal("cannot reach last row", e.offset, e.limit)
 	}
 	button(t, v, e, "fit")
 	if !e.fit || e.viewport.H > e.clip.H+1 {
@@ -401,6 +446,7 @@ func TestGalleryView(t *testing.T) {
 		t.Fatal(v.Texts())
 	}
 	d.file = items[0]
+	d.still = pattern(220, 1260)
 	d.strips = []*ui.Bitmap{ui.NewBitmap(pattern(220, 700)), ui.NewBitmap(pattern(220, 560))}
 	d.page.Set("preview")
 	v.Frame()
@@ -409,6 +455,30 @@ func TestGalleryView(t *testing.T) {
 	v.Scroll(pointF(355, 220), 0, 360)
 	if bytes.Equal(v.Image().Pix, img.Pix) {
 		t.Fatal("long preview did not scroll")
+	}
+	d.closePlayer()
+	d.previewFailed = true
+	d.revision.Set(d.revision.Peek() + 1)
+	v.Frame()
+	if v.HasText("正在载入预览…") || !v.HasText("无法预览此文件，请点击下方“打开”使用系统应用查看") || v.HasText("复制") {
+		t.Fatal("broken image actions", v.Texts())
+	}
+}
+
+func TestStripViews(t *testing.T) {
+	img := pattern(101, 6179)
+	for y := 0; y < img.Rect.Dy(); y += 2048 {
+		r := image.Rect(0, y, img.Rect.Dx(), min(y+2048, img.Rect.Dy()))
+		part := rgbaView(img, r)
+		if part.Rect.Min != (image.Point{}) || part.Rect.Size() != r.Size() ||
+			&part.Pix[0] != &img.Pix[img.PixOffset(0, y)] || len(part.Pix) != r.Dy()*img.Stride ||
+			!bytes.Equal(part.Pix, copyCrop(img, r).Pix) {
+			t.Fatal("incorrect strip mapping", r)
+		}
+	}
+	r := image.Rect(7, 40, 53, 240)
+	if part := rgbaView(img, r); part.Stride != 4*r.Dx() || !bytes.Equal(part.Pix, copyCrop(img, r).Pix) {
+		t.Fatal("incorrect packed tile")
 	}
 }
 
@@ -481,13 +551,59 @@ func TestNativeGallery(t *testing.T) {
 	if s.main.Page() != nil {
 		t.Fatal("found non-native page")
 	}
-	mygo.RunOnMain(func() { d.showPreview(Item{Name: gifName}) })
-	waitFor("animated preview", func() bool { return d.player != nil && d.player.Loop() })
-	mygo.RunOnMain(func() { d.back(); d.showPreview(Item{Name: still.Name}) })
-	waitFor("long preview", func() bool { return len(d.strips) == 2 && d.player == nil })
+	var previous *ui.Signal[*ui.Bitmap]
 	mygo.RunOnMain(func() {
+		previous = d.posters[gifName]
+		d.showPreview(Item{Name: gifName})
+	})
+	waitFor("animated preview", func() bool { return d.player != nil && d.player.Loop() })
+	mygo.RunOnMain(func() {
+		d.player.Pause()
+		if d.player.Playing() {
+			t.Error("GIF did not pause")
+		}
+		d.player.Play()
+		if !d.player.Playing() {
+			t.Error("GIF did not resume")
+		}
+		d.back()
+	})
+	waitFor("return to gallery", func() bool {
+		p := d.posters[gifName]
+		return p != nil && p != previous && p.Peek() == previous.Peek() && p.Peek() != nil
+	})
+	broken := "拾帧_20230101_000000_000.png"
+	if err := os.WriteFile(filepath.Join(dir, broken), []byte("not a PNG"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mygo.RunOnMain(func() { d.showPreview(Item{Name: broken}) })
+	waitFor("broken file", func() bool { return d.previewFailed && d.player == nil })
+	mygo.RunOnMain(func() {
+		d.back()
+		d.showPreview(Item{Name: gifName})
+		d.back()
+		d.showPreview(Item{Name: still.Name})
+	})
+	waitFor("long preview", func() bool { return len(d.strips) == 2 && d.player == nil })
+	if err := os.Remove(filepath.Join(dir, still.Name)); err != nil {
+		t.Fatal(err)
+	}
+	var copied []byte
+	mygo.RunOnMain(func() {
+		d.copyPreview(func(data []byte) error { copied = data; return nil })
+	})
+	waitFor("copy currently displayed pixels", func() bool { return !d.copying && copied != nil })
+	img, err := png.Decode(bytes.NewReader(copied))
+	if err != nil || img.Bounds().Size() != image.Pt(630, 2400) || img.At(300, 2048) != pattern(630, 2400).At(300, 2048) {
+		t.Fatal("wrong preview content", err)
+	}
+	mygo.RunOnMain(func() {
+		if d.previewFailed {
+			t.Error("error retained on valid preview")
+		}
+		d.copyPreview(func([]byte) error { t.Error("stale preview wrote to clipboard"); return nil })
 		d.suspend()
-		if len(d.items.Peek()) != 0 || d.strips != nil || d.player != nil {
+		if len(d.items.Peek()) != 0 || len(d.posters) != 0 || d.strips != nil || d.still != nil || d.copying || d.player != nil {
 			t.Error("cache retained")
 		}
 	})
@@ -508,6 +624,10 @@ func TestBrushAndTileEdges(t *testing.T) {
 			t.Fatalf("gap at %d,%d", x, y)
 		}
 	}
+	m.shift = image.Pt(-173, -116)
+	if !m.hit(m.shift.Add(image.Pt(2048, 1033)), 3) || m.hit(image.Pt(2048, 1033), 3) {
+		t.Fatal("wrong hit test after moving across patch boundaries")
+	}
 	ed.tool = "mosaic"
 	ed.maskBrush = true
 	m = ed.startMark(image.Pt(40, 65))
@@ -521,6 +641,56 @@ func TestBrushAndTileEdges(t *testing.T) {
 	}
 	if len(m.pixels.tiles) >= 45 {
 		t.Fatal("allocated patches outside stroke", len(m.pixels.tiles))
+	}
+}
+
+func TestScrollFromSelectionToolbar(t *testing.T) {
+	src := pattern(840, 610)
+	window := PickerRect{90, 60, 640, 410}
+	for _, tc := range []struct {
+		name string
+		want image.Rectangle
+	}{
+		{"window", window.rect()},
+		{"drag", image.Rect(125, 130, 665, 399)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := &job{kind: "shot", ctx: t.Context(), picker: 5, size: src.Rect.Size(),
+				allowScroll: true, selection: make(chan selection, 1)}
+			s := &Studio{job: j, cfg: testConfig(t.TempDir())}
+			e := newEditor(ToolState{Kind: "shot", Picker: j.picker, Windows: []PickerRect{window}}, src, s.Submit, nil)
+			v := ui.NewTester(e.view, float32(src.Rect.Dx()), float32(src.Rect.Dy()))
+			defer v.Close()
+			v.MoveTo(pointF(170, 150))
+			v.Key(0, ui.KeyL)
+			if !e.area.Empty() || len(e.targets) != 0 || len(j.selection) != 0 {
+				t.Fatal("hover alone must not start a long screenshot")
+			}
+			if tc.name == "window" {
+				v.ClickAt(pointF(170, 150))
+			} else {
+				v.Drag(pointF(125, 130), pointF(665, 399))
+			}
+			if e.area != tc.want || e.confirm() != "finish" {
+				t.Fatal("expected a normal screenshot selection", e.area)
+			}
+			for _, h := range e.targets {
+				if h.key == "scroll" {
+					v.MoveTo(pointF(h.rect.X+h.rect.W/2, h.rect.Y+h.rect.H/2))
+					snapshotTest(t, "scroll-"+tc.name, v.Image())
+					break
+				}
+			}
+			button(t, v, e, "scroll")
+			select {
+			case p := <-j.selection:
+				if p.action != "scroll" || p.rect != tc.want || s.config().Options.ShotArea != "region" {
+					t.Fatal("wrong area or persisted action", p)
+				}
+			default:
+				t.Fatal("toolbar did not start scrolling", e.notice)
+			}
+		})
 	}
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,10 +47,23 @@ type config struct {
 	Shortcuts map[string]string `json:"shortcuts,omitempty"`
 }
 
+// Older settings and running tray processes can still send the former
+// scroll preset. Keep their other options and start a normal selection.
+func (o *Options) UnmarshalJSON(data []byte) error {
+	type plain Options
+	if err := json.Unmarshal(data, (*plain)(o)); err != nil {
+		return err
+	}
+	if o.ShotArea == "scroll" {
+		o.ShotArea = "region"
+	}
+	return nil
+}
+
 func (o Options) valid() bool {
 	area := func(v string) bool { return v == "region" || v == "full" }
 	delay := func(n int) bool { return n == 0 || n == 3 || n == 5 || n == 10 }
-	return (area(o.ShotArea) || o.ShotArea == "scroll") && area(o.VideoArea) && delay(o.ShotDelay) && delay(o.VideoDelay) &&
+	return area(o.ShotArea) && area(o.VideoArea) && delay(o.ShotDelay) && delay(o.VideoDelay) &&
 		(o.Format == "png" || o.Format == "jpg") && (o.Audio == "off" || o.Audio == "system" || o.Audio == "mic") &&
 		(o.FPS == 15 || o.FPS == 24 || o.FPS == 30) &&
 		(o.VideoFormat == "" || o.VideoFormat == "mp4" || o.VideoFormat == "gif") &&
@@ -162,31 +176,64 @@ func isScreenshot(name string) bool {
 }
 
 type Item struct {
-	Name    string
-	Created int64
-	Size    int64
+	Name     string
+	Created  int64
+	Size     int64
+	modified int64 // Nanosecond resolution for poster invalidation.
 }
 
+const recentLimit = 40
+
 func (s *Studio) Recent() ([]Item, error) {
-	entries, err := os.ReadDir(s.config().Folder)
-	out := []Item{}
+	return recentFiles(context.Background(), s.config().Folder)
+}
+
+// Keep the newest names as we enumerate the directory. A gallery only
+// retains one page even when the folder contains years of recordings.
+func recentFiles(ctx context.Context, folder string) ([]Item, error) {
+	dir, err := os.Open(folder)
 	if errors.Is(err, os.ErrNotExist) {
-		return out, nil
+		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("无法读取保存目录 (%w)", err)
 	}
-	for _, entry := range entries {
-		if !entry.Type().IsRegular() || !captureFile.MatchString(entry.Name()) {
-			continue
+	defer dir.Close()
+	out := make([]Item, 0, recentLimit)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		stat, err := entry.Info()
-		if err == nil && stat.Mode().IsRegular() {
-			out = append(out, Item{Name: entry.Name(), Created: stat.ModTime().UnixMilli(), Size: stat.Size()})
+		entries, err := dir.ReadDir(128)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("无法读取保存目录 (%w)", err)
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if !entry.Type().IsRegular() || !captureFile.MatchString(name) {
+				continue
+			}
+			index, _ := slices.BinarySearchFunc(out, name, func(existing Item, name string) int {
+				return strings.Compare(name, existing.Name)
+			})
+			if index >= recentLimit {
+				continue
+			}
+			stat, e := entry.Info()
+			if e != nil || !stat.Mode().IsRegular() {
+				continue
+			}
+			if len(out) < recentLimit {
+				out = append(out, Item{})
+			}
+			copy(out[index+1:], out[index:])
+			out[index] = Item{Name: name, Created: stat.ModTime().UnixMilli(), Size: stat.Size(), modified: stat.ModTime().UnixNano()}
 		}
 	}
-	slices.SortFunc(out, func(a, b Item) int { return strings.Compare(b.Name, a.Name) })
-	return out[:min(len(out), 40)], nil
+	return out, nil
 }
 
 func (s *Studio) file(name string) (string, error) {
@@ -215,14 +262,6 @@ func (s *Studio) OpenFile(name string) error {
 	}
 	return mygo.Shell.OpenPath(path)
 }
-func (s *Studio) CopyImage(name string) error {
-	img, err := s.readImage(name)
-	if err != nil {
-		return err
-	}
-	return copyImage(img)
-}
-
 func (s *Studio) readImage(name string) (image.Image, error) {
 	path, err := s.file(name)
 	if err != nil {
@@ -234,20 +273,41 @@ func (s *Studio) readImage(name string) (image.Image, error) {
 	return readFirstFrame(path)
 }
 
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
+}
+
+func validImageSize(cfg image.Config) bool {
+	return cfg.Width > 0 && cfg.Height > 0 && cfg.Width <= 32768 && cfg.Height <= 32768 && cfg.Width*cfg.Height <= 100_000_000
+}
+
 func readFirstFrame(path string) (image.Image, error) {
+	return decodeStill(context.Background(), path)
+}
+
+func decodeStill(ctx context.Context, path string) (image.Image, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	meta, _, err := image.DecodeConfig(f)
-	if err != nil || meta.Width > 32768 || meta.Height > 32768 || meta.Width*meta.Height > 100_000_000 {
+	reader := contextReader{ctx, f}
+	meta, _, err := image.DecodeConfig(reader)
+	if err != nil || !validImageSize(meta) {
 		return nil, errors.New("图片尺寸或格式无效")
 	}
 	if _, err = f.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
-	img, _, err := image.Decode(f)
+	img, _, err := image.Decode(reader)
 	return img, err
 }
 func copyImage(img image.Image) error {
@@ -273,8 +333,8 @@ func encodeImage(w io.Writer, img image.Image, format string) error {
 }
 
 // Decode just one frame, then keep only a small poster in the gallery.
-func thumbnail(path string) (image.Image, error) {
-	img, err := readFirstFrame(path)
+func thumbnail(ctx context.Context, path string) (image.Image, error) {
+	img, err := decodeStill(ctx, path)
 	if err != nil {
 		return nil, err
 	}

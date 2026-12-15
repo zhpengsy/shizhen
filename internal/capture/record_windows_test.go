@@ -32,6 +32,43 @@ func TestNV12(t *testing.T) {
 	}
 }
 
+func BenchmarkDesktopColor(b *testing.B) {
+	src := make([]byte, 4480*1600*4)
+	dst := make([]byte, len(src))
+	for i := range src {
+		src[i] = byte(i)
+	}
+	b.SetBytes(int64(len(src)))
+	b.ReportAllocs()
+	for b.Loop() {
+		bgraToRGBA(dst, src)
+	}
+}
+func TestColorConversion(t *testing.T) {
+	src := []byte{12, 45, 67, 255, 99, 41, 30, 0, 240, 20, 81, 147}
+	want := []byte{67, 45, 12, 255, 30, 41, 99, 255, 81, 20, 240, 255}
+	dst := make([]byte, len(src))
+	bgraToRGBA(dst, src)
+	bgraToRGBA(src, src)
+	if !bytes.Equal(dst, want) || !bytes.Equal(src, want) {
+		t.Fatalf("copy %v, in place %v", dst, src)
+	}
+	// Exercise uneven chunks on both sides of each worker boundary.
+	src = make([]byte, (3<<20+5)*4)
+	want = make([]byte, len(src))
+	for i := 0; i < len(src); i += 4 {
+		b, g, r := byte(i), byte(i>>8), byte(i>>16)
+		src[i], src[i+1], src[i+2] = b, g, r
+		want[i], want[i+1], want[i+2], want[i+3] = r, g, b, 255
+	}
+	dst = make([]byte, len(src))
+	bgraToRGBA(dst, src)
+	bgraToRGBA(src, src)
+	if !bytes.Equal(dst, want) || !bytes.Equal(src, want) {
+		t.Fatal("parallel conversion lost pixels")
+	}
+}
+
 // This test uses a synthetic color pattern and sine tone, not a microphone.
 func TestMediaFoundation(t *testing.T) {
 	if os.Getenv("SHIZHEN_MEDIA_TEST") == "" {
@@ -39,52 +76,51 @@ func TestMediaFoundation(t *testing.T) {
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if err := startupMF(); err != nil {
-		t.Fatal(err)
-	}
-	defer shutdownMF()
 	path := filepath.Join(t.TempDir(), "彩色测试.mp4")
 	if d := os.Getenv("SHIZHEN_TEST_DIR"); d != "" {
 		path = filepath.Join(d, "pattern.mp4")
 	}
 	const w, h, fps = 640, 360, 24
-	s := mfSink{spec: videoSpec{path: path, w: w, h: h, fps: fps, sound: true}}
-	defer free(&s.writer)
-	if err := s.open(true); err != nil {
-		t.Fatal(err)
-	}
-	tone, err := audiocapture.Open(audiocapture.Options{
-		Backend: audiocapture.NewToneBackend(440, 0.4, audiocapture.PresetStudio, sampleRate, false),
-		Format:  audiocapture.PresetStudio,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tone.Close()
-	if err = tone.Start(); err != nil {
-		t.Fatal(err)
-	}
+	opts := Options{Rect: image.Rect(0, 0, w, h), Path: path, FPS: fps, Format: "mp4", Audio: "mic"}
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	defer cancel()
+	// Keep the synthetic device live until the recorder stops it.
+	tone := audiocapture.NewToneBackend(440, 0.4, audiocapture.PresetStudio, 0, true)
+	toggle := make(chan struct{}, 1)
 	pixels := make([]byte, w*h*4)
-	var from int64
-	for i := range fps {
+	var states []Progress
+	frames := 0
+	warning, err := recordFrames(ctx, opts, toggle, func(p Progress) {
+		states = append(states, p)
+		if p.Paused {
+			time.AfterFunc(100*time.Millisecond, func() { toggle <- struct{}{} })
+		}
+	}, tone, func() ([]byte, error) {
 		for p := 0; p < len(pixels); p += 4 {
 			if p < len(pixels)/2 {
 				pixels[p+2] = 255
 			} else {
 				pixels[p] = 255
 			}
-			pixels[p+1] = byte(i * 5)
+			pixels[p+1] = byte(frames * 5)
 		}
-		if err = s.frame(pixels, int64(i)*ticksPerSecond/fps, ticksPerSecond/fps); err != nil {
-			t.Fatal(err)
+		frames++
+		switch frames {
+		case fps / 2:
+			toggle <- struct{}{}
+		case fps:
+			cancel()
 		}
-		from, err = s.soundTo(tone, from, int64(i+1)*sampleRate/fps)
-		if err != nil {
-			t.Fatal(err)
+		return pixels, nil
+	})
+	resumed := false
+	for i, p := range states {
+		if i > 0 && states[i-1].Paused && !p.Paused && p.Elapsed == states[i-1].Elapsed {
+			resumed = true
 		}
 	}
-	if err := s.finish(); err != nil {
-		t.Fatal(err)
+	if err != nil || warning != "" || frames < fps || !resumed {
+		t.Fatalf("MP4 progress %v, frames %d, warning %q, err %v", states, frames, warning, err)
 	}
 	checkMP4(t, path, []byte("mp4a"))
 }

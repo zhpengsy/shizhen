@@ -2,10 +2,13 @@
 package capture
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
+	"math/bits"
 	"runtime"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -173,8 +176,28 @@ func Snapshot(rect image.Rectangle, cursor bool) (*image.RGBA, error) {
 }
 
 func bgraToRGBA(dst, src []byte) {
-	for i := 0; i < len(src); i += 4 {
-		b, g, r := src[i], src[i+1], src[i+2]
-		dst[i], dst[i+1], dst[i+2], dst[i+3] = r, g, b, 255
+	// GDI has finished writing. Split large desktops into disjoint ranges
+	// and join before releasing the DIB on the capture thread.
+	n := len(src) / 4
+	workers := min(4, runtime.GOMAXPROCS(0), max(1, n/(1<<20)))
+	if workers == 1 {
+		convertColors(dst, src)
+		return
+	}
+	var group sync.WaitGroup
+	for k := range workers {
+		a, b := n*k/workers*4, n*(k+1)/workers*4
+		group.Go(func() { convertColors(dst[a:b], src[a:b]) })
+	}
+	group.Wait()
+}
+
+func convertColors(dst, src []byte) {
+	for len(src) >= 4 {
+		v := binary.LittleEndian.Uint32(src)
+		// Rotate only red and blue. A desktop DIB has no meaningful alpha.
+		rgba := bits.RotateLeft32(v&0x00ff00ff, 16) | v&0x0000ff00 | 0xff000000
+		binary.LittleEndian.PutUint32(dst, rgba)
+		src, dst = src[4:], dst[4:]
 	}
 }

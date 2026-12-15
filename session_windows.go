@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"io"
 	"os"
 	"runtime/debug"
 	"time"
@@ -110,8 +109,7 @@ func (s *Studio) pick(j *job, img image.Image, initialHeight int) (selection, er
 	}()
 	state := ToolState{Stage: "select", Kind: j.kind, GIF: j.isGIF(), Picker: id, Width: size.X, Height: size.Y,
 		Existing: existing, Copy: j.config.Options.Copy, Long: long,
-		Full:       long || existing || (j.kind == "shot" && j.config.Options.ShotArea == "full"),
-		ScrollPick: j.allowScroll && j.config.Options.ShotArea == "scroll"}
+		Full: long || existing || (j.kind == "shot" && j.config.Options.ShotArea == "full")}
 	window := j.layout.bounds
 	if existing || long {
 		// The editor displays a separate image and can use the work area directly.
@@ -222,7 +220,7 @@ func (s *Studio) screenshot(j *job) (Result, error) {
 		if err = s.countdown(j, o.ShotDelay); err != nil {
 			return Result{}, err
 		}
-		shot, err = capture.Snapshot(j.layout.bounds, o.ShotCursor && o.ShotArea != "scroll")
+		shot, err = capture.Snapshot(j.layout.bounds, o.ShotCursor)
 	}
 	if err != nil {
 		return Result{}, err
@@ -289,49 +287,75 @@ func (s *Studio) scrollShot(j *job, r image.Rectangle) (*image.RGBA, error) {
 }
 
 func saveScreenshot(folder string, img image.Image, o Options, existing bool) (Result, error) {
-	if err := os.MkdirAll(folder, 0755); err != nil {
-		return Result{}, fmt.Errorf("无法创建保存目录 (%w)", err)
+	return outputScreenshot(folder, img, o, existing, copyEncodedPNG)
+}
+
+// A failed save must not lose the clipboard copy, or vice versa. Share
+// the encoded PNG when both destinations need the same bytes.
+func outputScreenshot(folder string, img image.Image, o Options, existing bool, send func([]byte) error) (Result, error) {
+	var png bytes.Buffer
+	if o.Copy && o.Format == "png" {
+		if err := encodeImage(&png, img, "png"); err != nil {
+			return Result{}, fmt.Errorf("截图编码失败 (%w)", err)
+		}
 	}
-	f, err := os.CreateTemp(folder, ".shizhen-*.tmp")
-	if err != nil {
-		return Result{}, fmt.Errorf("无法创建截图文件，请检查保存位置 (%w)", err)
+	name, saveErr := writeScreenshot(folder, img, o.Format, png.Bytes())
+	var copyErr error
+	if o.Copy {
+		if png.Len() == 0 {
+			copyErr = encodeImage(&png, img, "png")
+		}
+		if copyErr == nil {
+			copyErr = send(png.Bytes())
+		}
 	}
-	defer os.Remove(f.Name())
-	// When the file and clipboard both need PNG, encode the crop once.
-	var clipboard bytes.Buffer
-	var dst io.Writer = f
-	if o.Format == "png" && o.Copy {
-		dst = io.MultiWriter(f, &clipboard)
-	}
-	err = encodeImage(dst, img, o.Format)
-	closeErr := f.Close()
-	if err != nil {
-		return Result{}, fmt.Errorf("写入截图失败 (%w)", err)
-	}
-	if closeErr != nil {
-		return Result{}, closeErr
-	}
-	name, err := publish(f.Name(), o.Format)
-	if err != nil {
-		return Result{}, fmt.Errorf("保存截图失败 (%w)", err)
+	if saveErr != nil {
+		if !o.Copy {
+			return Result{}, saveErr
+		}
+		if copyErr != nil {
+			return Result{}, fmt.Errorf("%w，复制也失败了 (%w)", saveErr, copyErr)
+		}
+		return Result{Message: "图片已复制到剪贴板", Warning: "截图已复制，但未能保存。" + saveErr.Error()}, nil
 	}
 	result := Result{Name: name, Message: "截图已保存"}
 	if existing {
 		result.Message = "已另存为新图片"
 	}
-	if o.Copy {
-		if clipboard.Len() > 0 {
-			err = copyEncodedPNG(clipboard.Bytes())
-		} else {
-			err = copyImage(img)
-		}
-		if err != nil {
-			result.Warning = "截图已保存，剪贴板正忙，可在预览中重新复制"
-		} else {
-			result.Message += "并复制"
-		}
+	if copyErr != nil {
+		result.Warning = "截图已保存，复制失败，可在预览中重新复制"
+	} else if o.Copy {
+		result.Message += "并复制"
 	}
 	return result, nil
+}
+
+func writeScreenshot(folder string, img image.Image, format string, encoded []byte) (string, error) {
+	if err := os.MkdirAll(folder, 0755); err != nil {
+		return "", fmt.Errorf("无法创建保存目录 (%w)", err)
+	}
+	f, err := os.CreateTemp(folder, ".shizhen-*.tmp")
+	if err != nil {
+		return "", fmt.Errorf("无法创建截图文件，请检查保存位置 (%w)", err)
+	}
+	defer os.Remove(f.Name())
+	if len(encoded) > 0 {
+		_, err = f.Write(encoded)
+	} else {
+		err = encodeImage(f, img, format)
+	}
+	closeErr := f.Close()
+	if err != nil {
+		return "", fmt.Errorf("写入截图失败 (%w)", err)
+	}
+	if closeErr != nil {
+		return "", fmt.Errorf("写入截图失败 (%w)", closeErr)
+	}
+	name, err := publish(f.Name(), format)
+	if err != nil {
+		return "", fmt.Errorf("保存截图失败 (%w)", err)
+	}
+	return name, nil
 }
 
 func (j *job) isGIF() bool {
