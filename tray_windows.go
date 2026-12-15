@@ -54,7 +54,13 @@ func (s *Studio) trayMenu() *mygo.Menu {
 		}
 		items = append(items,
 			trayItem("shot", "截图", keys["shot"], func() { s.shortcut("shot") }),
-			trayItem("video", recordLabel, keys["video"], func() { s.shortcut("video") }),
+			trayItem("video", recordLabel, keys["video"], func() { s.shortcut("video") }))
+		if len(s.pins) != 0 {
+			show := !s.pinsVisible()
+			label := fmt.Sprintf("%s全部贴图 (%d)", pick(show, "显示", "隐藏"), len(s.pins))
+			items = append(items, trayItem("pins", label, "", func() { s.showPins(show) }))
+		}
+		items = append(items,
 			mygo.Separator(),
 			trayItem("folder", "打开保存目录", "", func() {
 				if err := s.OpenFolder(); err != nil {
@@ -271,11 +277,18 @@ func (s *Studio) finishCapture(previous mainVisibility, out Result) {
 		s.Quit()
 		return
 	}
+	if out.Pin != nil && out.Error == "" {
+		if pin, err := s.newPin(out.Pin); err != nil {
+			out.Error, out.Message = err.Error(), ""
+		} else {
+			pin.window.ShowInactive()
+		}
+	}
 	s.releaseWhenIdle()
 	s.updateTray(out.Message)
 	// A fresh screenshot should leave the user's paste destination alone.
 	// Even ShowInactive would bring the hidden window back over that app.
-	if j != nil && j.kind == "shot" && j.source == "" && (previous == foreground || previous == unfocused) {
+	if j != nil && j.kind == "shot" && (j.source == "" || out.Pin != nil) && (previous == foreground || previous == unfocused) {
 		if s.tray != nil {
 			if s.main != nil {
 				s.stowMain()

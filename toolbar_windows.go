@@ -90,6 +90,7 @@ var toolHints = map[string]string{
 	"cursor": "移动选区或标注 (V)", "box": "矩形 (R)", "ellipse": "椭圆 (O)", "arrow": "箭头 (A)",
 	"pen": "画笔 (P)", "highlighter": "荧光笔 (H)", "mosaic": "马赛克 (M)", "text": "文字 (T)", "number": "序号 (N)",
 	"undo": "撤销 (Ctrl+Z)", "redo": "重做 (Ctrl+Y)", "trash": "删除标注 (Delete)", "scroll": "长截图 (L)",
+	"pin":  "钉在桌面 (F3)",
 	"save": "仅保存 (Ctrl+S)", "copy": "仅复制 (Ctrl+C)", "reset": "重新框选", "close": "取消 (Esc)",
 	"finish": "完成 (Enter)", "record": "开始录制 (Enter)", "full": "选择全屏", "drag": "拖动工具栏",
 }
@@ -106,7 +107,7 @@ func (e *editor) toolbar(p *ui.Painter, a, work ui.Rect) {
 		if e.allowScroll() {
 			keys = append(keys, "scroll")
 		}
-		keys = append(keys, "save", "copy")
+		keys = append(keys, "pin", "save", "copy")
 	} else {
 		keys = append(keys, "width", "×", "height", "|", "full")
 	}

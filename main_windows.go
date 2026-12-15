@@ -29,6 +29,7 @@ type Result struct {
 	Message string
 	Warning string
 	Error   string
+	Pin     *pinImage `json:",omitempty"`
 }
 
 type ToolState struct {
@@ -63,6 +64,7 @@ type Studio struct {
 	desk          *dashboard
 	bar           *ui.Signal[*ToolState]
 	pickerWindow  *mygo.Window
+	pins          []*desktopPin
 	idleTimer     *time.Timer
 	lastBounds    mygo.Rectangle
 	lastMaximized bool
@@ -149,6 +151,9 @@ func (s *Studio) setup() {
 		s.lastMaximized = false
 		if j := s.active(); j != nil {
 			j.stop()
+		}
+		for _, p := range s.pins {
+			p.resetSize()
 		}
 	})
 	if s.tray == nil || !mygo.App.WasOpenedAtLogin() {

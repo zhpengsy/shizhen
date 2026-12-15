@@ -45,8 +45,8 @@ func (c Choice) validate(kind string, size image.Point) (selection, error) {
 		}
 		return p, capture.CheckScrollSize(p.rect.Size())
 	}
-	if c.Action != "finish" && c.Action != "copy" && c.Action != "save" {
-		return selection{}, errors.New("请选择保存或复制")
+	if c.Action != "finish" && c.Action != "copy" && c.Action != "save" && c.Action != "pin" {
+		return selection{}, errors.New("请选择保存、复制或钉在桌面")
 	}
 	if c.Edited != nil && c.Edited.Bounds() != (image.Rectangle{Max: p.rect.Size()}) {
 		return selection{}, errors.New("标注图层与选区不匹配，请重试")

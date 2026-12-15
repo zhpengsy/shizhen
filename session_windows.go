@@ -229,7 +229,8 @@ func (s *Studio) screenshot(j *job) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if p.action == "scroll" {
+	scroll := p.action == "scroll"
+	if scroll {
 		shot = nil
 		debug.FreeOSMemory()
 		shot, err = s.scrollShot(j, j.liveRect(p.rect))
@@ -243,6 +244,9 @@ func (s *Studio) screenshot(j *job) (Result, error) {
 	}
 	if j.ctx.Err() != nil {
 		return Result{}, j.ctx.Err()
+	}
+	if p.action == "pin" {
+		return j.pinSelection(shot, p, scroll || j.source != ""), nil
 	}
 	img := p.crop(shot)
 	if p.action == "copy" {

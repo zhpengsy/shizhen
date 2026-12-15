@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"image"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,8 +18,8 @@ import (
 )
 
 // Both helpers use the installed executable. The tray keeps the instance
-// lock, settings and global hotkeys. Only small control messages and
-// results cross the capture pipe. A frozen desktop stays in its renderer.
+// lock, settings and global hotkeys. Only an explicit pin action sends
+// pixels back to the tray, and only those of the finished selection.
 const (
 	captureArg = "--shizhen-capture"
 	posterArg  = "--shizhen-posters"
@@ -91,16 +94,44 @@ func runHelper(capture captureFunc) bool {
 	if err := mygo.App.Run(); err != nil {
 		result.Error = err.Error()
 	}
-	s.report(workerEvent{Result: &result})
+	// A previous version of the tray may still be running after an upgrade.
+	// It will not read a pixel payload after the final status event.
+	if result.Pin != nil && !req.CanPin {
+		result = Result{Error: "请从托盘退出并重新启动拾帧，然后再使用贴图"}
+	}
+	if out.Encode(workerEvent{Result: &result}) == nil && result.Pin != nil {
+		// Send tightly packed RGBA directly, with no base64 copy or temp file.
+		_, _ = os.Stdout.Write(result.Pin.pixels.Pix)
+	}
 	return true
 }
 
 type captureRequest struct {
 	Kind, Source, Folder string
+	CanPin               bool
 	Options              Options
 	Keys                 map[string]string
 	Cursor               mygo.Point
 	Ready                time.Time
+}
+
+func readPinPixels(p *pinImage, in *json.Decoder, pipe io.Reader) error {
+	if !validImageSize(image.Config{Width: p.Size.X, Height: p.Size.Y}) || p.Frame.Empty() {
+		return errors.New("贴图尺寸无效")
+	}
+	// Decode can read ahead into the binary body. Consume exactly the LF
+	// emitted by Encoder.Encode, since any pixel byte can be whitespace.
+	r := io.MultiReader(in.Buffered(), pipe)
+	var sep [1]byte
+	if _, err := io.ReadFull(r, sep[:]); err != nil || sep[0] != '\n' {
+		return errors.New("贴图数据格式无效")
+	}
+	img := image.NewRGBA(image.Rectangle{Max: p.Size})
+	if _, err := io.ReadFull(r, img.Pix); err != nil {
+		return errors.New("贴图数据不完整，请重新截图")
+	}
+	p.pixels = img
+	return nil
 }
 
 type workerEvent struct {
@@ -185,7 +216,7 @@ func (s *Studio) runCaptureWorker(j *job, ready time.Time) (Result, bool) {
 	defer close(done)
 	out, in := json.NewEncoder(input), json.NewDecoder(output)
 	req := captureRequest{Kind: j.kind, Source: j.source, Folder: j.config.Folder, Options: j.config.Options,
-		Keys: j.keys, Cursor: j.cursor, Ready: ready}
+		Keys: j.keys, Cursor: j.cursor, Ready: ready, CanPin: true}
 	var result *Result
 	if err = out.Encode(req); err == nil {
 		go j.sendControls(out, done)
@@ -196,6 +227,11 @@ func (s *Studio) runCaptureWorker(j *job, ready time.Time) (Result, bool) {
 			}
 			if ev.Result != nil {
 				result = ev.Result
+				if result.Pin != nil {
+					if err := readPinPixels(result.Pin, in, output); err != nil {
+						result = &Result{Error: err.Error()}
+					}
+				}
 				break
 			}
 			j.recording.Store(ev.Recording)
@@ -205,6 +241,7 @@ func (s *Studio) runCaptureWorker(j *job, ready time.Time) (Result, bool) {
 		}
 	}
 	_ = input.Close()
+	_ = output.Close()
 	_ = cmd.Wait()
 	if result != nil {
 		return *result, true

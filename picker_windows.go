@@ -384,7 +384,7 @@ func (e *editor) target(x, y float32) *hitTarget {
 func (e *editor) command(key string) {
 	e.notice = ""
 	switch key {
-	case "finish", "save", "copy", "record", "scroll":
+	case "finish", "save", "copy", "record", "scroll", "pin":
 		if err := e.finish(key); err != nil {
 			e.notice = err.Error()
 		}
@@ -476,7 +476,7 @@ func (e *editor) key(k ui.KeyEvent) bool {
 	}
 	key := map[ui.Key]string{ui.KeyV: "cursor", ui.KeyR: "box", ui.KeyO: "ellipse", ui.KeyA: "arrow", ui.KeyP: "pen",
 		ui.KeyH: "highlighter", ui.KeyM: "mosaic", ui.KeyT: "text", ui.KeyN: "number", ui.KeyL: "scroll",
-		ui.KeyDelete: "trash", ui.KeyBackspace: "trash"}[k.Key]
+		ui.KeyDelete: "trash", ui.KeyBackspace: "trash", ui.KeyF3: "pin"}[k.Key]
 	if ctrl {
 		key = map[ui.Key]string{ui.KeyC: "copy", ui.KeyS: "save", ui.KeyY: "redo", ui.KeyZ: pick(k.Mods&ui.Shift != 0, "redo", "undo")}[k.Key]
 	}
@@ -732,10 +732,10 @@ func (e *editor) drag(ev ui.PointerEvent) {
 	}
 }
 
-func (e *editor) drawSource(p *ui.Painter, visible image.Rectangle) {
+func drawImageTiles(p *ui.Painter, src image.Image, tiles map[image.Point]*ui.Bitmap, visible image.Rectangle, project func(image.Rectangle) ui.Rect) {
 	// Do not hand a 32k-tall bitmap to the GPU. Normal screens are one
 	// texture; tall images are uploaded only as they enter the viewport.
-	bounds := e.src.Bounds()
+	bounds := src.Bounds()
 	dim := 4096
 	if bounds.Dx() <= 8192 && bounds.Dy() <= 8192 {
 		dim = 8192
@@ -744,10 +744,10 @@ func (e *editor) drawSource(p *ui.Painter, visible image.Rectangle) {
 		for x := visible.Min.X / dim * dim; x < visible.Max.X; x += dim {
 			pos := image.Pt(x, y)
 			r := image.Rect(x, y, x+dim, y+dim).Intersect(bounds)
-			if e.sourceTiles[pos] == nil {
-				e.sourceTiles[pos] = ui.NewBitmap(rgbaView(e.src, r)).Pixelated()
+			if tiles[pos] == nil {
+				tiles[pos] = ui.NewBitmap(rgbaView(src, r)).Pixelated()
 			}
-			p.Image(e.sourceTiles[pos], e.project(r), ui.FillBox)
+			p.Image(tiles[pos], project(r), ui.FillBox)
 		}
 	}
 }
@@ -762,7 +762,7 @@ func (e *editor) paint(p *ui.Painter, r ui.Rect) {
 	a := e.project(choice)
 	visible := frame(e.point(e.clip.X, e.clip.Y), e.point(e.clip.X+e.clip.W, e.clip.Y+e.clip.H)).Inset(-1).Intersect(e.src.Bounds())
 	p.Clip(e.clip, 0, func() {
-		e.drawSource(p, visible)
+		drawImageTiles(p, e.src, e.sourceTiles, visible, e.project)
 		shade := st.RGBA(13, 31, 60, .41)
 		if choice.Empty() {
 			p.Fill(r, shade, 0)

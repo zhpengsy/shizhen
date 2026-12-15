@@ -162,6 +162,10 @@ func testCapture(s *Studio, j *job) (Result, error) {
 	case "cursor", "pen", "mosaic":
 	case "controls":
 		return testControls(s, j)
+	case "pin":
+		j.layout.bounds = image.Rect(-480, -160, 0, 160)
+		j.screen.work = j.layout.bounds
+		return j.pinSelection(pattern(480, 320), selection{rect: image.Rect(65, 42, 426, 270)}, false), nil
 	default:
 		return Result{}, fmt.Errorf("unknown synthetic tool")
 	}

@@ -116,29 +116,41 @@ func (j *job) liveRect(crop image.Rectangle) image.Rectangle {
 
 var getWindowRect = borderUser.NewProc("GetWindowRect")
 
+func placePicker(w *mygo.Window, r image.Rectangle) error {
+	return placePixelWindow(w, r, "框选")
+}
+
+func windowPixels(w *mygo.Window) (image.Rectangle, error) {
+	var actual windows.Rect
+	if ok, _, e := getWindowRect.Call(w.NativeHandle(), uintptr(unsafe.Pointer(&actual))); ok == 0 {
+		return image.Rectangle{}, e
+	}
+	return image.Rect(int(actual.Left), int(actual.Top), int(actual.Right), int(actual.Bottom)), nil
+}
+
 // A rectangle in MyGo's logical units cannot always represent the physical
 // bounds of several displays with different scales. Place the frameless
-// picker in pixels and reapply once if WM_DPICHANGED adjusted its size.
-func placePicker(w *mygo.Window, r image.Rectangle) error {
+// window in pixels and reapply once if WM_DPICHANGED adjusted its size.
+func placePixelWindow(w *mygo.Window, r image.Rectangle, name string) error {
 	var err error
 	mygo.RunOnMain(func() {
 		const noZOrderOrActivate = 0x0004 | 0x0010
 		h := w.NativeHandle()
 		for range 2 {
 			if ok, _, e := setWindowPos.Call(h, 0, uintptr(r.Min.X), uintptr(r.Min.Y), uintptr(r.Dx()), uintptr(r.Dy()), noZOrderOrActivate); ok == 0 {
-				err = fmt.Errorf("无法定位框选窗口 (%w)", e)
+				err = fmt.Errorf("无法定位%s窗口 (%w)", name, e)
 				return
 			}
-			var actual windows.Rect
-			if ok, _, e := getWindowRect.Call(h, uintptr(unsafe.Pointer(&actual))); ok == 0 {
-				err = fmt.Errorf("无法读取框选窗口位置 (%w)", e)
+			actual, e := windowPixels(w)
+			if e != nil {
+				err = fmt.Errorf("无法读取%s窗口位置 (%w)", name, e)
 				return
 			}
-			if image.Rect(int(actual.Left), int(actual.Top), int(actual.Right), int(actual.Bottom)) == r {
+			if actual == r {
 				return
 			}
 		}
-		err = errors.New("框选窗口与屏幕尺寸不一致，请重新开始捕获")
+		err = fmt.Errorf("%s窗口与目标尺寸不一致，请重试", name)
 	})
 	return err
 }

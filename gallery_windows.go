@@ -401,6 +401,9 @@ func (d *dashboard) copyPreview(send func([]byte) error) {
 
 func (d *dashboard) previewView() {
 	item := d.file
+	if isScreenshot(item.Name) {
+		ui.Shortcut(0, ui.KeyF3, d.pinPreview)
+	}
 	ui.Column().Style(st.Grow(1), st.Padding(0, 24, 18, 24), st.Gap(12)).Children(func() {
 		ui.Dynamic(func() {
 			d.revision.Get()
@@ -460,6 +463,7 @@ func (d *dashboard) previewView() {
 			actionButton("定位", "folder", false, func() { d.check(d.s.Reveal(item.Name)) })
 			if isScreenshot(item.Name) {
 				ui.Show(func() bool { d.revision.Get(); return d.still != nil }, func() {
+					iconButton("pin", "钉在桌面 (F3)", d.pinPreview)
 					actionButton("复制", "copy", false, func() { d.copyPreview(copyEncodedPNG) })
 					actionButton("编辑", "pen", true, func() { d.check(d.s.Edit(item.Name)) })
 				})

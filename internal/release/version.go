@@ -1,4 +1,4 @@
 // Package release keeps the version shown by the app and Windows in sync.
 package release
 
-const Version = "2.0.3"
+const Version = "2.1.1"
