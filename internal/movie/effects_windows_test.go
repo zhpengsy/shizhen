@@ -213,7 +213,12 @@ func TestNativeProject(t *testing.T) {
 		})
 		until(func() bool { return m.cancel == nil })
 		var path, note string
-		mygo.RunOnMain(func() { path, note = m.output.Peek(), m.notice.Peek() })
+		mygo.RunOnMain(func() {
+			path, note = m.output.Peek(), m.notice.Peek()
+			if !m.dirty() {
+				t.Error("export marked an unsaved project as saved")
+			}
+		})
 		if filepath.Dir(path) != folder || filepath.Ext(path) != widget.Pick(asGIF, ".gif", ".mp4") {
 			t.Fatal(note)
 		}

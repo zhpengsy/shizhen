@@ -15,11 +15,13 @@ function list(dir, suffix) {
 // The documentation uses ATX headings and inline Markdown links. Preserve
 // line numbers when skipping PowerShell examples and Mermaid diagrams.
 const pages = new Map()
+const problems = []
 const topics = list('docs', '.md')
 for (const file of ['AGENTS.md', 'README.md', ...topics]) {
   let inBlock = false
   const anchors = new Set()
-  const lines = read(file).split(/\r?\n/).map(line => {
+  const sections = new Set()
+  const lines = read(file).split(/\r?\n/).map((line, i) => {
     if (/^\s*(?:```|~~~)/.test(line)) {
       inBlock = !inBlock
       return ''
@@ -27,6 +29,10 @@ for (const file of ['AGENTS.md', 'README.md', ...topics]) {
     if (inBlock) return ''
     const title = line.match(/^#{1,6}\s+(.+)/)?.[1]
     if (title) {
+      if (/^##\s/.test(line)) {
+        if (sections.has(title)) problems.push(file + ':' + (i + 1) + '  重复的二级标题 ' + title)
+        sections.add(title)
+      }
       const id = title.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-')
       let slug = id
       for (let n = 1; anchors.has(slug); n++) slug = id + '-' + n
@@ -34,6 +40,7 @@ for (const file of ['AGENTS.md', 'README.md', ...topics]) {
     }
     return line
   })
+  if (inBlock) problems.push(file + '  代码块未闭合')
   pages.set(file, { lines, anchors })
 }
 
@@ -45,7 +52,6 @@ for (const file of list('internal', '_test.go')) {
 }
 
 const indexed = new Set()
-const problems = []
 let links = 0
 let references = 0
 for (const [file, { lines }] of pages) {

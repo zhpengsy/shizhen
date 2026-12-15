@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -213,10 +214,10 @@ func TestGalleryView(t *testing.T) {
 	d.page.Set("history")
 	v.Frame()
 	testkit.Snapshot(t, "history", v.Image())
-	if !v.HasText("最近 40 个文件") {
+	if !v.HasText("显示 9 项") {
 		t.Fatal(v.Texts())
 	}
-	d.file = items[0]
+	d.file.Set(items[0])
 	d.still = testkit.Pattern(220, 1260)
 	d.strips = []*ui.Bitmap{ui.NewBitmap(testkit.Pattern(220, 700)), ui.NewBitmap(testkit.Pattern(220, 560))}
 	d.page.Set("preview")
@@ -233,6 +234,110 @@ func TestGalleryView(t *testing.T) {
 	v.Frame()
 	if v.HasText("正在载入预览…") || !v.HasText("无法预览此文件，请点击下方“打开”使用系统应用查看") || v.HasText("复制") {
 		t.Fatal("broken image actions", v.Texts())
+	}
+}
+
+func TestGalleryNavigation(t *testing.T) {
+	d := testStudioView(t)
+	items := []media.Item{{Name: "A.png"}, {Name: "B.gif"}, {Name: "C.jpg"}, {Name: "D.mp4"}, {Name: "E.gif"}}
+	d.items.Set(items)
+	d.goPage("history")
+	v := ui.NewTester(d.view, 680, 510)
+	defer v.Close()
+	click := func(name string) {
+		t.Helper()
+		if err := v.Click(name); err != nil {
+			t.Fatal(name, err, v.Texts())
+		}
+	}
+	click("截图")
+	if !v.HasText("显示 2 项") {
+		t.Fatal("incorrect screenshot count", v.Texts())
+	}
+	click("A.png")
+	if !v.HasText("1 / 2") || d.backPage != "history" {
+		t.Fatal("preview did not inherit the filtered order", v.Texts())
+	}
+	v.Key(0, ui.KeyLeft)
+	if d.file.Peek() != items[0] {
+		t.Fatal("wrapped before the first file")
+	}
+	d.still = testkit.Pattern(32, 48)
+	d.revision.Set(d.revision.Peek() + 1)
+	v.Frame()
+	if !v.HasText("复制") {
+		t.Fatal("missing screenshot controls")
+	}
+	v.Key(0, ui.KeyRight)
+	if d.file.Peek() != items[2] || !v.HasText("2 / 2") || d.still != nil || v.HasText("复制") || !v.HasText("C.jpg") {
+		t.Fatal("wrong file or stale controls", v.Texts())
+	}
+	v.Key(0, ui.KeyRight)
+	click("上一个文件")
+	if d.file.Peek() != items[0] {
+		t.Fatal("previous file")
+	}
+	click("下一个文件")
+	v.Key(0, ui.KeyEscape)
+	if d.page.Peek() != "history" || !v.HasText("显示 2 项") || d.filter.Peek() != "shot" {
+		t.Fatal("wrong return page", v.Texts())
+	}
+	click("MP4")
+	click("D.mp4")
+	if !v.HasText("剪辑") || !v.HasText("文件预览") {
+		t.Fatal("single video", v.Texts())
+	}
+	click("返回")
+	click("GIF")
+	click("B.gif")
+	v.Key(0, ui.KeyRight)
+	if d.file.Peek() != items[4] || v.HasText("剪辑") {
+		t.Fatal("wrong GIF", v.Texts())
+	}
+	v.Key(0, ui.KeyEscape)
+	click("返回")
+	if d.page.Peek() != "home" || d.filter.Peek() != "all" {
+		t.Fatal("filter leaked to home", v.Texts())
+	}
+	click("A.png")
+	click("下一个文件")
+	if !v.HasText("2 / 5") || !v.HasText("B.gif") {
+		t.Fatal("home navigation", v.Texts())
+	}
+	v.Key(0, ui.KeyEscape)
+	if d.page.Peek() != "home" {
+		t.Fatal("wrong starting page")
+	}
+}
+
+func TestGalleryScrollRestore(t *testing.T) {
+	d := testStudioView(t)
+	items := make([]media.Item, media.RecentLimit)
+	for i := range items {
+		items[i].Name = fmt.Sprintf("拾帧_20261215_150000_%03d.png", i)
+	}
+	d.items.Set(items)
+	d.goPage("history")
+	v := ui.NewTester(d.view, 680, 510)
+	defer v.Close()
+	v.Frame()
+	v.Scroll(widget.Point(320, 315), 0, 340)
+	v.Frame()
+	y := d.historyScroll.Y()
+	if y <= 0 {
+		t.Fatal("missing history scrolling")
+	}
+	d.showPreview(items[12])
+	v.Frame()
+	v.Key(0, ui.KeyEscape)
+	if d.historyScroll.Y() != y {
+		t.Fatal("return lost scroll position", y, d.historyScroll.Y())
+	}
+	if err := v.Click("截图"); err != nil || d.historyScroll.Y() != 0 {
+		t.Fatal("filter should start at the top", err, d.historyScroll.Y())
+	}
+	if err := v.Click("GIF"); err != nil || !v.HasText("显示 0 项") || !v.HasText("最近文件里没有这类内容") {
+		t.Fatal("missing empty filter", err, v.Texts())
 	}
 }
 
@@ -308,15 +413,17 @@ func TestNativeGallery(t *testing.T) {
 	var previous *ui.Signal[*ui.Bitmap]
 	mygo.RunOnMain(func() {
 		previous = d.posters[gifName]
+		// Rapid navigation must discard a pending large PNG safely.
+		d.showPreview(media.Item{Name: still.Name})
 		d.showPreview(media.Item{Name: gifName})
 	})
 	waitFor("animated preview", func() bool { return d.player != nil && d.player.Loop() })
 	mygo.RunOnMain(func() {
-		d.player.Pause()
+		d.togglePreview()
 		if d.player.Playing() {
 			t.Error("GIF did not pause")
 		}
-		d.player.Play()
+		d.togglePreview()
 		if !d.player.Playing() {
 			t.Error("GIF did not resume")
 		}
@@ -326,6 +433,22 @@ func TestNativeGallery(t *testing.T) {
 		p := d.posters[gifName]
 		return p != nil && p != previous && p.Peek() == previous.Peek() && p.Peek() != nil
 	})
+	if want == 3 {
+		mygo.RunOnMain(func() {
+			d.previewMuted.Set(true)
+			d.showPreview(media.Item{Name: "拾帧_20231204_120101_222.mp4"})
+		})
+		waitFor("video preview", func() bool {
+			return d.player != nil && d.player.Muted() && d.player.Duration() > 0 && d.still == nil
+		})
+		mygo.RunOnMain(func() {
+			d.showPreview(media.Item{Name: still.Name})
+			if d.player != nil || d.backPage != "home" {
+				t.Error("previous video retained on transition")
+			}
+			d.back()
+		})
+	}
 	broken := "拾帧_20230101_000000_000.png"
 	if err := os.WriteFile(filepath.Join(dir, broken), []byte("not a PNG"), 0600); err != nil {
 		t.Fatal(err)

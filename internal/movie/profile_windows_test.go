@@ -21,11 +21,14 @@ func TestNativeEditorProfile(t *testing.T) {
 	if !testkit.Native() || os.Getenv("SHIZHEN_EDITOR_PROFILE") != "1" {
 		t.Skip("separate editor profiling process")
 	}
+	t.Logf("before opening media (MYGO_GPU=%q) %s", os.Getenv("MYGO_GPU"), testkit.WorkingSet())
 	c, err := readClip(testMovie(t))
 	if err != nil || c.Len() < 5*time.Second {
 		t.Fatal("need demo video", err)
 	}
 	c.Volume = 0
+	t.Log("after reading metadata", testkit.WorkingSet())
+	opened := time.Now()
 	m := newMovieEditor(t.TempDir())
 	mygo.RunOnMain(func() {
 		m.openWindow()
@@ -47,12 +50,17 @@ func TestNativeEditorProfile(t *testing.T) {
 		t.Fatal("timed out")
 	}
 	until(func() bool { return m.player.Peek() != nil && m.player.Peek().Duration() > 0 })
-	for range 5 {
+	t.Log("loaded player", testkit.WorkingSet())
+	for i := range 5 {
 		if _, err = m.win.CapturePage(); err != nil {
 			t.Fatal(err)
 		}
 		until(func() bool { return !m.strip.loading })
+		if i == 0 {
+			t.Log("first thumbnails since opening", time.Since(opened))
+		}
 	}
+	t.Log("after rendering thumbnails", time.Since(opened), testkit.WorkingSet())
 	cpu := func() time.Duration {
 		var a, b, k, u windows.Filetime
 		if err := windows.GetProcessTimes(windows.CurrentProcess(), &a, &b, &k, &u); err != nil {

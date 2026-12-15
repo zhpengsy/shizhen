@@ -5,6 +5,7 @@ import (
 	"context"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/gif"
 	"io"
 	"os"
@@ -16,6 +17,34 @@ import (
 	"jietuluping/internal/media"
 	"jietuluping/internal/testkit"
 )
+
+func TestLongThumbnail(t *testing.T) {
+	for _, width := range []int{1, 160, 640} {
+		src := image.NewRGBA(image.Rect(0, 0, width, 2200))
+		draw.Draw(src, src.Bounds(), image.Black, image.Point{}, draw.Src)
+		draw.Draw(src, image.Rect(0, 0, width, 400), image.White, image.Point{}, draw.Src)
+		path := filepath.Join(t.TempDir(), "long.png")
+		var buf bytes.Buffer
+		if err := media.EncodeImage(&buf, src, "png"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, buf.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		img, err := media.Thumbnail(t.Context(), path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		thumb := img.(*image.RGBA)
+		w := min(width, 320)
+		if thumb.Rect.Size() != image.Pt(w, max(1, w*9/16)) || cap(thumb.Pix) != 4*w*thumb.Rect.Dy() {
+			t.Fatal("unexpected retained thumbnail", thumb.Rect, cap(thumb.Pix))
+		}
+		if thumb.RGBAAt(0, thumb.Rect.Dy()-1) != (color.RGBA{255, 255, 255, 255}) {
+			t.Fatal("poster did not show the beginning of the capture")
+		}
+	}
+}
 
 func TestGIFStreamingMatchesNative(t *testing.T) {
 	// Partial, transparent frames with local palettes and each disposal

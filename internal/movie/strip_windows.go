@@ -3,7 +3,6 @@ package movie
 import (
 	"context"
 	"fmt"
-	"image"
 	"math"
 	"path/filepath"
 	"slices"
@@ -11,9 +10,7 @@ import (
 
 	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/video"
 
-	"jietuluping/internal/capture"
 	edit "jietuluping/internal/editor"
 	"jietuluping/internal/widget"
 )
@@ -42,7 +39,10 @@ type movieStrip struct {
 	limit               func() float32
 	oldHeight           float32
 	rangeMode, marked   *ui.Signal[bool]
-	lo, hi, anchorTime  time.Duration
+	selection           *ui.Signal[cutRange]
+	beforeResize        cutRange
+	anchorTime          time.Duration
+	grabOffset          float32
 	m                   *movieEditor
 	surface             ui.Element
 	playhead            ui.Element
@@ -56,6 +56,7 @@ type movieStrip struct {
 	cache               map[movieFrame]*ui.Bitmap
 	order               []movieFrame
 	loading             bool
+	batches             chan thumbnailBatch
 	ctx                 context.Context
 	stop                context.CancelFunc
 	lanes               []movieLane
@@ -72,92 +73,12 @@ func (s *movieStrip) init(m *movieEditor) {
 	s.voices = make(map[string]movieWave)
 	s.height = ui.NewSignal(float32(0))
 	s.rangeMode, s.marked = ui.NewSignal(false), ui.NewSignal(false)
+	s.selection = ui.NewSignal(cutRange{})
 	s.zoom = 1
 	s.magnet = ui.NewSignal(true)
 	s.cache = make(map[movieFrame]*ui.Bitmap)
 	s.cursor = ui.NewSignal(st.CursorPointer)
 	s.ctx, s.stop = context.WithCancel(context.Background())
-}
-
-func movieBitmap(frame *ui.YUVImage) *ui.Bitmap {
-	if frame == nil {
-		return nil
-	}
-	b := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1, 1)))
-	b.UpdateYUV(frame)
-	return b
-}
-
-// Decode a small batch at a time. The next paint requests only the missing
-// frames in the current viewport, even after a long jump or a zoom.
-func (s *movieStrip) request(keys []movieFrame) {
-	if len(keys) == 0 || s.loading || s.m.win == nil || s.m.closed {
-		return
-	}
-	s.loading = true
-	keys = keys[:min(6, len(keys))]
-	go func() {
-		frames := make([]*ui.YUVImage, len(keys))
-		layers := make([]*image.RGBA, len(keys))
-		var painter *capture.Compositor
-		var previous edit.Clip
-		var reader *video.Reader
-		var path string
-		for i, k := range keys {
-			if s.ctx.Err() != nil {
-				break
-			}
-			if k.path != path {
-				if reader != nil {
-					reader.Close()
-				}
-				path = k.path
-				reader, _ = video.NewReader(path, video.ReaderOptions{MaxWidth: 180, MaxHeight: 108})
-			}
-			if reader != nil {
-				frames[i], _, _ = reader.Frame(k.at)
-				if k.visual.HasVisual() && frames[i] != nil {
-					size := image.Pt(164, 96)
-					if previous != k.visual {
-						previous = k.visual
-						painter, _ = capture.NewCompositor(k.visual, size, rasterLayer)
-					}
-					if painter != nil {
-						img := image.NewRGBA(image.Rectangle{Max: size})
-						if painter.Paint(img, frames[i]) == nil {
-							layers[i] = img
-						}
-					}
-					frames[i] = nil
-				}
-			}
-		}
-		if reader != nil {
-			reader.Close()
-		}
-		s.m.win.Update(func() {
-			if s.m.closed {
-				return
-			}
-			for i, k := range keys {
-				if _, ok := s.cache[k]; ok {
-					continue
-				}
-				if len(s.order) >= 128 {
-					delete(s.cache, s.order[0])
-					s.order = s.order[1:]
-				}
-				s.order = append(s.order, k)
-				if layers[i] != nil {
-					s.cache[k] = ui.NewBitmap(layers[i])
-				} else {
-					s.cache[k] = movieBitmap(frames[i])
-				}
-			}
-			s.loading = false
-			s.repaint()
-		})
-	}()
 }
 
 func (s *movieStrip) view() {
@@ -178,7 +99,7 @@ func (s *movieStrip) view() {
 			}
 			_, edge, ok := s.hitLane(x, y)
 			switch {
-			case s.edge(x, y) != "" || ok && edge != "":
+			case s.rangeHandle(x, y) != "" || s.edge(x, y) != "" || ok && edge != "":
 				s.cursor.Set(st.CursorResizeEW)
 			case ok || s.titleAt(x, y):
 				s.cursor.Set(st.CursorGrab)
@@ -287,19 +208,12 @@ func (s *movieStrip) pointer(ev ui.PointerEvent) {
 	}
 	if ev.Kind == ui.PointerPress {
 		s.surface.Focus()
-		if (s.rangeMode.Peek() || ev.Mods&ui.Shift != 0) && ev.X >= stripEdge-3 && ev.X <= s.width-stripRight+3 && ev.Y < s.barY()-6 {
-			m.pause()
-			m.commitCaption(true)
-			m.switchTab("片段")
-			m.notice.Set("")
-			s.originalHead, s.oldOffset = m.project.At, s.offset
-			s.drag = "range"
-			s.anchorTime = s.at(ev.X)
-			s.rangeMode.Set(true)
-			s.selectRange(ev)
+		if s.beginRange(ev) {
 			return
 		}
-		s.clearRange()
+		if ev.Y < s.barY()-7 || s.zoom == 1 {
+			s.clearRange()
+		}
 		if ev.X < stripEdge-2 {
 			if ev.Y >= stripTop && ev.Y < s.laneStart() {
 				m.switchTab("片段")

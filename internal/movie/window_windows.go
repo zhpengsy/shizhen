@@ -284,10 +284,8 @@ func (m *movieEditor) exportAs(gif bool) {
 			case err != nil:
 				m.notice.Set(fmt.Sprintf("导出失败，%v", err))
 			default:
-				if m.draft == "" {
-					m.markSaved(project)
-					m.textRevision.Set(m.textRevision.Peek() + 1)
-				}
+				// An exported MP4 or GIF cannot restore the editable timeline.
+				// Only a successful draft save advances the saved baseline.
 				m.output.Set(path)
 				m.notice.Set("")
 			}

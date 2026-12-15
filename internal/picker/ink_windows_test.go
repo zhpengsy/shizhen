@@ -1,11 +1,52 @@
 package picker
 
 import (
+	"bytes"
 	"image"
+	"image/draw"
 	"testing"
 
 	"jietuluping/internal/testkit"
 )
+
+func TestMosaicBrushPixels(t *testing.T) {
+	src := testkit.Pattern(635, 549)
+	ed := New(State{Kind: "shot", Full: true}, src, nil, nil)
+	ed.tool, ed.maskBrush = "mosaic", true
+	for weight := range 3 {
+		ed.weight = weight
+		m := ed.startMark(image.Pt(19, 12))
+		m.extend(image.Pt(633, 547), false, src)
+		m.pixels.seal()
+		ed.add(m)
+		crop := image.Rect(7, 5, 635, 549)
+		check := func(m *mark) {
+			t.Helper()
+			got := image.NewRGBA(image.Rectangle{Max: crop.Size()})
+			paintInk(got, []*mark{m}, crop)
+			want := image.NewRGBA(got.Rect)
+			for origin := range m.pixels.seen {
+				r := image.Rect(0, 0, m.block, m.block).Add(origin).Intersect(src.Rect).Add(m.shift)
+				fill := image.NewUniform(average(src, r))
+				draw.Draw(want, r.Sub(crop.Min), fill, image.Point{}, draw.Src)
+				if !m.hit(r.Min, 0) {
+					t.Fatal("missing cell after move", weight, r)
+				}
+			}
+			if !bytes.Equal(got.Pix, want.Pix) || m.hit(image.Pt(574, 31), 1) {
+				t.Fatal("mosaic must match clipped solid blocks", weight, m.shift)
+			}
+		}
+		check(m)
+		moved := *m
+		moved.shift = image.Pt(-17, -12)
+		moved.resampleMosaic(src)
+		ed.replace(len(ed.marks)-1, &moved)
+		check(&moved)
+		ed.history(false)
+		check(ed.marks[len(ed.marks)-1])
+	}
+}
 
 func BenchmarkSmallAnnotation(b *testing.B) {
 	r := image.Rect(0, 0, 1920, 1080)

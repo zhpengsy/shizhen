@@ -22,6 +22,8 @@ type dashboard struct {
 	options           *ui.Signal[Options]
 	revision          *ui.Signal[int]
 	items             *ui.Signal[[]media.Item]
+	filter            *ui.Signal[string]
+	historyScroll     *ui.ScrollState
 	posters           map[string]*ui.Signal[*ui.Bitmap]
 	posterFolder      string
 	epoch             int
@@ -30,12 +32,13 @@ type dashboard struct {
 	keyAction         string
 	keyChoice         *ui.Signal[string]
 	player            *ui.VideoPlayer
+	previewMuted      *ui.Signal[bool]
 	preview           *ui.Bitmap
 	still             *image.RGBA
 	copying           bool
 	previewFailed     bool
 	strips            []*ui.Bitmap
-	file              media.Item
+	file              *ui.Signal[media.Item]
 	backPage          string
 	login             bool
 }
@@ -50,7 +53,9 @@ func newDashboard(s *Studio) *dashboard {
 	}
 	return &dashboard{s: s, page: ui.NewSignal("sleep"), mode: ui.NewSignal("shot"), toast: ui.NewSignal(""),
 		options: ui.NewSignal(o), revision: ui.NewSignal(0), items: ui.NewSignalFunc([]media.Item{}, nil),
-		posters: map[string]*ui.Signal[*ui.Bitmap]{}, keyChoice: ui.NewSignal("")}
+		filter: ui.NewSignal("all"), file: ui.NewSignal(media.Item{}), historyScroll: ui.NewScrollState(),
+		previewMuted: ui.NewSignal(false),
+		posters:      map[string]*ui.Signal[*ui.Bitmap]{}, keyChoice: ui.NewSignal("")}
 }
 
 func (d *dashboard) open(settings bool) {
@@ -72,6 +77,10 @@ func (d *dashboard) goPage(page string) {
 	d.s.ShortcutEditor(page == "shortcut")
 	if page != "preview" {
 		d.closePlayer()
+		if page != "history" {
+			d.filter.Set("all")
+			d.historyScroll.ScrollTo(0, 0)
+		}
 	}
 	if page == "settings" {
 		d.cancelLoading()
@@ -167,7 +176,7 @@ func (d *dashboard) view() {
 			case "history":
 				ui.Column().Style(st.Grow(1), st.Padding(10, 28, 20, 28), st.Gap(12)).Children(func() { d.gallery(true) })
 			case "preview":
-				d.previewView()
+				ui.DynamicOn(d.file.Get, d.previewView)
 			}
 		})
 		ui.Show(func() bool { return d.toast.Get() != "" }, func() {
@@ -180,16 +189,21 @@ func (d *dashboard) view() {
 
 func (d *dashboard) header(page string) {
 	w := d.s.main
-	ui.Row().Style(st.Height(67), st.Align(st.Center), st.Padding(0, 13, 0, 27), st.Gap(5)).Children(func() {
-		if page != "home" {
-			widget.ClickRow("返回", d.back).Style(st.Height(32), st.Padding(0, 10, 0, 10)).Children(func() {
-				ui.Text("‹  返回").Style(st.FontSize(15), st.TextColor(widget.Blue))
-			})
+	ui.Row().Style(st.Height(67), st.Align(st.Center), st.Padding(0, 13, 0, 13), st.Gap(5)).Children(func() {
+		leading := ui.Row().Style(st.Grow(1), st.Width(0), st.Align(st.Center), st.Height(st.Fill), st.Gap(10))
+		if page == "home" {
+			leading.DragWindow().Style(st.Padding(0, 0, 0, 14))
 		}
-		ui.Row().DragWindow().Style(st.Grow(1), st.Width(0), st.Align(st.Center), st.Height(st.Fill), st.Gap(10)).Children(func() {
+		leading.Children(func() {
 			if page == "home" {
 				ui.Image(widget.Logo()).Style(st.Size(30))
 				ui.Text(appName).Style(st.FontWeight(st.Bold), st.FontSize(21))
+			} else {
+				widget.ClickRow("返回", d.back).Tooltip("返回  Esc").Style(st.Height(34), st.Padding(0, 10, 0, 10)).Children(func() {
+					widget.Glyph("left", 17, widget.Blue)
+					ui.Text("返回").Style(st.FontSize(14), st.TextColor(widget.Blue))
+				})
+				ui.Box().DragWindow().Style(st.Grow(1), st.Height(st.Fill))
 			}
 		})
 		if page == "home" {
@@ -197,8 +211,10 @@ func (d *dashboard) header(page string) {
 				mode := d.mode.Get()
 				widget.Segments(mode, []string{"shot", "video"}, []string{"截图", "录屏"}, []string{"camera", "video"}, func(v string) { d.mode.Set(v) })
 			})
+		} else if page == "preview" {
+			d.previewNavigation()
 		} else {
-			title := map[string]string{"settings": "设置", "license": "开源许可", "shortcut": "自定义快捷键", "history": "最近文件", "preview": "文件预览"}[page]
+			title := map[string]string{"settings": "设置", "license": "开源许可", "shortcut": "自定义快捷键", "history": "最近文件"}[page]
 			ui.Text(title).Style(st.FontWeight(st.Bold), st.FontSize(18))
 		}
 		ui.Row().Style(st.Width(0), st.Grow(1), st.Align(st.Center), st.Height(st.Fill), st.Gap(4)).Children(func() {

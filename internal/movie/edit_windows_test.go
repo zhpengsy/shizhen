@@ -52,8 +52,8 @@ func TestMovieLinkedEdits(t *testing.T) {
 	at := func(f float32) ui.Point { return trackPos(t, v, f, 60) }
 	click("区间")
 	v.Drag(at(.2), at(.5))
-	if !m.strip.marked.Peek() || m.strip.lo != 2*time.Second || m.strip.hi != 5*time.Second {
-		t.Fatal(m.strip.lo, m.strip.hi)
+	if sel := m.strip.selection.Peek(); !m.strip.marked.Peek() || sel.lo != 2*time.Second || sel.hi != 5*time.Second {
+		t.Fatal(sel)
 	}
 	testkit.Snapshot(t, "range", v.Image())
 	click("删除区间")
@@ -125,6 +125,77 @@ func TestMovieLinkDraftStatus(t *testing.T) {
 	movieClick(t, v, "联动")
 	if m.dirty() || v.HasText("有未保存的修改") {
 		t.Fatal("link setting did not return to saved state")
+	}
+}
+
+func TestMovieRangeHandles(t *testing.T) {
+	m, v := editWorkspace(t)
+	s := &m.strip
+	v.Resize(840, 590)
+	v.Frame()
+	at := func(f float32) ui.Point { return trackPos(t, v, f, 24) }
+	check := func(lo, hi time.Duration) {
+		t.Helper()
+		if !s.marked.Peek() || s.selection.Peek() != (cutRange{lo, hi}) || s.drag != "" {
+			t.Fatalf("selection %v drag %q", s.selection.Peek(), s.drag)
+		}
+	}
+	v.Key(0, ui.KeyR)
+	v.Drag(at(.5), at(.2))
+	check(2*time.Second, 5*time.Second)
+	// Grabbing slightly off center must not move the cut by a frame.
+	left := at(.2)
+	left.X += 5
+	v.ClickAt(left)
+	check(2*time.Second, 5*time.Second)
+	v.Drag(at(.2), at(.3))
+	v.Drag(at(.5), at(.6))
+	check(3*time.Second, 6*time.Second)
+	if !v.HasText("已选 00:03.000") {
+		t.Fatal(v.Texts())
+	}
+	testkit.Snapshot(t, "range-small", v.Image())
+	v.PressButton(at(.3), 0, 1)
+	v.MoveTo(at(.1))
+	v.Key(0, ui.KeyEscape)
+	v.ReleaseButton(at(.1), 0)
+	check(3*time.Second, 6*time.Second)
+	if m.project.At != 6*time.Second {
+		t.Fatal("cancel moved playhead", m.project.At)
+	}
+	v.Drag(at(.3), at(.6))
+	check(3*time.Second, 6*time.Second)
+	v.Key(0, ui.KeyDelete)
+	if m.project.Clips.Duration() != 7*time.Second || m.project.Clips[0].Out != 3*time.Second || m.project.Clips[1].In != 6*time.Second {
+		t.Fatal("wrong resized cut", m.project.Clips)
+	}
+	v.Key(ui.Ctrl, ui.KeyZ)
+	if m.project.Clips.Duration() != 10*time.Second {
+		t.Fatal("resizing added undo steps")
+	}
+	v.Key(0, ui.KeyR)
+	v.Drag(at(0), at(1))
+	v.Key(0, ui.KeyDelete)
+	check(0, 10*time.Second)
+	v.Drag(at(1), at(.8))
+	check(0, 8*time.Second)
+}
+
+func TestMovieEmptyRangeKeepsClips(t *testing.T) {
+	m, v := editWorkspace(t)
+	v.Key(ui.Ctrl, ui.KeyB)
+	if len(m.project.Clips) != 2 {
+		t.Fatal("need two clips")
+	}
+	v.Key(0, ui.KeyR)
+	v.ClickAt(trackPos(t, v, .5, 57))
+	v.Key(0, ui.KeyDelete)
+	if !m.strip.rangeMode.Peek() || len(m.project.Clips) != 2 || m.project.Clips.Duration() != 10*time.Second {
+		t.Fatal("an empty range deleted a clip")
+	}
+	v.Key(0, ui.KeyEscape)
+	if m.strip.rangeMode.Peek() || m.notice.Peek() != "" {
+		t.Fatal("could not exit range mode")
 	}
 }
 

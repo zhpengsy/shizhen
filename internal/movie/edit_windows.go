@@ -81,14 +81,20 @@ func (m *movieEditor) insertClip(c edit.Clip, at time.Duration) {
 	m.changed()
 }
 
+type cutRange struct{ lo, hi time.Duration }
+
 func (s *movieStrip) clearRange() {
-	if !s.rangeMode.Peek() && !s.marked.Peek() && s.lo == s.hi {
+	if !s.rangeMode.Peek() && !s.marked.Peek() {
 		return
 	}
-	s.lo, s.hi = 0, 0
+	s.selection.Set(cutRange{})
+	s.beforeResize = cutRange{}
 	s.rangeMode.Set(false)
 	s.marked.Set(false)
-	s.repaint()
+	s.m.notice.Set("")
+	if s.width > 0 {
+		s.playhead.Repaint()
+	}
 }
 
 func (m *movieEditor) rangeTool() {
@@ -106,30 +112,93 @@ func (m *movieEditor) rangeTool() {
 	m.notice.Set("")
 }
 
+// The two orange handles are reachable from the ruler or the video row.
+// Keep clicks on lower tracks available for selecting text, images and music.
+func (s *movieStrip) rangeHandle(x, y float32) string {
+	if !s.marked.Peek() || y < 16 || y > stripTop+s.videoHeight() {
+		return ""
+	}
+	r := s.selection.Peek()
+	handle, distance := "", float32(8)
+	for _, edge := range []struct {
+		name string
+		at   time.Duration
+	}{{"lo", r.lo}, {"hi", r.hi}} {
+		pos := s.x(edge.at)
+		d := max(pos-x, x-pos)
+		if pos >= stripEdge-1 && pos <= s.width-stripRight+1 && d < distance {
+			handle, distance = edge.name, d
+		}
+	}
+	return handle
+}
+
+func (s *movieStrip) beginRange(ev ui.PointerEvent) bool {
+	fresh := s.rangeMode.Peek() || ev.Mods&ui.Shift != 0
+	edge := s.rangeHandle(ev.X, ev.Y)
+	if fresh {
+		if ev.X < stripEdge-3 || ev.X > s.width-stripRight+3 || ev.Y >= s.barY()-7 {
+			return false
+		}
+	} else if edge == "" {
+		return false
+	}
+	m := s.m
+	m.pause()
+	m.commitCaption(true)
+	m.notice.Set("")
+	s.originalHead, s.oldOffset = m.project.At, s.offset
+	s.drag = "range"
+	if fresh {
+		m.switchTab("片段")
+		s.anchorTime = m.project.Clips.SnapAt(s.at(ev.X))
+		s.grabOffset = 0
+		s.rangeMode.Set(true)
+	} else {
+		s.beforeResize = s.selection.Peek()
+		moving, fixed := s.beforeResize.lo, s.beforeResize.hi
+		if edge == "hi" {
+			moving, fixed = fixed, moving
+		}
+		s.anchorTime = fixed
+		s.grabOffset = ev.X - s.x(moving)
+		s.cursor.Set(st.CursorResizeEW)
+	}
+	s.selectRange(ev)
+	return true
+}
+
 func (s *movieStrip) selectRange(ev ui.PointerEvent) {
-	tr := s.m.project.Clips
-	a, b := tr.SnapAt(s.anchorTime), tr.SnapAt(s.at(ev.X))
-	s.lo, s.hi = min(a, b), max(a, b)
+	a, b := s.anchorTime, s.m.project.Clips.SnapAt(s.at(ev.X-s.grabOffset))
+	s.selection.Set(cutRange{min(a, b), max(a, b)})
 	done := ev.Kind == ui.PointerRelease
 	// Keep the selection's original endpoint independent of the moving
 	// playhead, including when dragging right to left on a zoomed track.
 	s.scrub(b, done)
 	if done {
 		s.cursor.Set(st.CursorPointer)
-		s.rangeMode.Set(false)
-		s.marked.Set(s.hi > s.lo)
-		if s.lo == s.hi {
-			s.m.notice.Set("区间不足一帧，请放大时间轴后重新框选")
+		// A click or a sub-frame drag must never turn the next Delete into
+		// deletion of the entire current clip.
+		if a == b && s.beforeResize.hi > s.beforeResize.lo {
+			s.selection.Set(s.beforeResize)
+		} else {
+			s.rangeMode.Set(a == b)
+			s.marked.Set(a != b)
+			if a == b {
+				s.m.notice.Set("区间不足一帧，请重新拖选或按 Esc 取消")
+			}
 		}
+		s.beforeResize = cutRange{}
 	}
 	s.playhead.Repaint()
 }
 
 func (s *movieStrip) drawRange(p *ui.Painter, r ui.Rect) {
-	if s.hi <= s.lo || (!s.marked.Peek() && s.drag != "range") {
+	sel := s.selection.Peek()
+	if sel.hi <= sel.lo || (!s.marked.Peek() && s.drag != "range") {
 		return
 	}
-	left, right := s.x(s.lo), s.x(s.hi)
+	left, right := s.x(sel.lo), s.x(sel.hi)
 	l, h := max(float32(stripEdge), left), min(r.W-stripRight, right)
 	if h <= l {
 		return
@@ -149,13 +218,13 @@ func (s *movieStrip) drawRange(p *ui.Painter, r ui.Rect) {
 	p.Fill(widget.Box(r.X+l, r.Y+22, h-l, bottom-22), st.RGBA(255, 160, 58, .25), 1)
 	for _, x := range []float32{left, right} {
 		if x >= stripEdge-1 && x <= r.W-stripRight+1 {
-			p.Fill(widget.Box(r.X+x-1, r.Y+18, 2, bottom-18), color, 1)
-			p.Fill(widget.Box(r.X+x-4, r.Y+17, 8, 10), color, 2)
+			p.Fill(widget.Box(r.X+x-1, r.Y+21, 2, bottom-21), color, 1)
+			p.Fill(widget.Box(r.X+x-6, r.Y+18, 12, 14), color, 3)
+			for _, dx := range []float32{-2, 1} {
+				p.Fill(widget.Box(r.X+x+dx, r.Y+22, 1, 6), cutBase, 0)
+			}
 		}
 	}
-	b := widget.Box(r.X+widget.Clamp((l+h)/2-61, 2, r.W-124), r.Y, 122, 21)
-	p.Fill(b, color, 5)
-	widget.Label(p, b, "已选 "+movieTime(s.hi-s.lo), 12, cutBase, true)
 }
 
 func (m *movieEditor) deleteRange() {
@@ -163,11 +232,12 @@ func (m *movieEditor) deleteRange() {
 	if !s.marked.Peek() {
 		return
 	}
-	if s.lo <= 0 && s.hi >= s.total {
+	sel := s.selection.Peek()
+	if sel.lo <= 0 && sel.hi >= s.total {
 		m.notice.Set("至少保留一帧视频，请重新框选")
 		return
 	}
-	if !m.project.DeleteRange(s.lo, s.hi) {
+	if !m.project.DeleteRange(sel.lo, sel.hi) {
 		m.notice.Set("无法删除该区间，请调整选区或减少图层")
 		return
 	}
@@ -193,7 +263,7 @@ func (s *movieStrip) menuPress(pt ui.Point) {
 	r := s.surface.Bounds()
 	x, y := pt.X-r.X, pt.Y-r.Y
 	at := s.at(x)
-	if s.marked.Peek() && at >= s.lo && at <= s.hi {
+	if sel := s.selection.Peek(); s.marked.Peek() && at >= sel.lo && at <= sel.hi {
 		return
 	}
 	s.clearRange()

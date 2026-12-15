@@ -59,13 +59,29 @@ func EncodeImage(w io.Writer, img image.Image, format string) error {
 	return enc.Encode(w, img)
 }
 
+func IsLongImage(size image.Point) bool { return size.Y > 640 && size.Y > size.X*3/2 }
+
 // Decode just one frame, then keep only a small poster in the gallery.
 func Thumbnail(ctx context.Context, path string) (image.Image, error) {
 	img, err := DecodeStill(ctx, path)
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	size := img.Bounds().Size()
+	if IsLongImage(size) && IsScreenshot(path) {
+		// Show the top of a long capture instead of stretching a few pixels
+		// from the middle. Always allocate a detached thumbnail: a sub-image
+		// alone would keep the entire document alive.
+		src := img.Bounds()
+		src.Max.Y = src.Min.Y + max(1, size.X*9/16)
+		w := min(320, size.X)
+		thumb := image.NewRGBA(image.Rect(0, 0, w, max(1, w*9/16)))
+		draw.ApproxBiLinear.Scale(thumb, thumb.Bounds(), img, src, draw.Src, nil)
+		return thumb, nil
+	}
 	if longest := max(size.X, size.Y); longest > 480 {
 		thumb := image.NewRGBA(image.Rect(0, 0, max(1, size.X*480/longest), max(1, size.Y*480/longest)))
 		draw.ApproxBiLinear.Scale(thumb, thumb.Bounds(), img, img.Bounds(), draw.Src, nil)

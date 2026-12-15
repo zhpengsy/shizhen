@@ -107,10 +107,21 @@ func (e *Editor) View() {
 				}
 			}).
 			OnScroll(func(ev ui.ScrollEvent) bool {
-				if !e.long || e.fit || e.gesture != nil || e.input.Peek() != nil {
+				if e.finished || e.gesture != nil || e.input.Peek() != nil {
 					return false
 				}
 				_, dy := ev.Distance()
+				if ev.Mods&ui.Ctrl != 0 && !e.area.Empty() && e.brushTool() && dy != 0 {
+					next := max(0, min(2, e.weight+widget.Pick(dy < 0, 1, -1)))
+					if next != e.weight {
+						e.weight = next
+						e.surface.Repaint()
+					}
+					return true
+				}
+				if !e.long || e.fit {
+					return false
+				}
 				e.offset = widget.Clamp(e.offset+dy, 0, e.limit)
 				e.surface.Repaint()
 				return true
@@ -476,7 +487,16 @@ func (e *Editor) key(k ui.KeyEvent) bool {
 	}
 	n := widget.Pick(k.Mods&ui.Shift != 0, 10, 1)
 	if delta, ok := map[ui.Key]image.Point{ui.KeyLeft: {X: -n}, ui.KeyRight: {X: n}, ui.KeyUp: {Y: -n}, ui.KeyDown: {Y: n}}[k.Key]; ok {
-		e.area = widget.Bounded(e.area.Add(delta), e.src.Bounds())
+		if e.focus >= 0 && e.tool == "cursor" {
+			m := *e.marks[e.focus]
+			m.shift = m.shift.Add(delta)
+			if m.bounds().Inset(-1).Overlaps(e.area) {
+				m.resampleMosaic(e.src)
+				e.replace(e.focus, &m)
+			}
+		} else {
+			e.area = widget.Bounded(e.area.Add(delta), e.src.Bounds())
+		}
 		e.surface.Repaint()
 		return true
 	}

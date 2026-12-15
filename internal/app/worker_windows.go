@@ -26,7 +26,12 @@ func runHelper(capture captureFunc) bool {
 		movie.Run(os.Args[2:])
 		return true
 	}
-	if len(os.Args) != 2 || (os.Args[1] != worker.Capture && os.Args[1] != worker.Posters && os.Args[1] != worker.OCR) {
+	if len(os.Args) != 2 {
+		return false
+	}
+	switch os.Args[1] {
+	case worker.Capture, worker.Posters, worker.Filmstrip, worker.OCR:
+	default:
 		return false
 	}
 	for _, f := range []*os.File{os.Stdin, os.Stdout} {
@@ -41,6 +46,10 @@ func runHelper(capture captureFunc) bool {
 	in, out := json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)
 	if os.Args[1] == worker.Posters {
 		writePosters(in, out)
+		return true
+	}
+	if os.Args[1] == worker.Filmstrip {
+		movie.WriteFilmstrip(in, out)
 		return true
 	}
 	var req captureRequest

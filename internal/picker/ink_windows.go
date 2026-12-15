@@ -48,6 +48,10 @@ func (e *Editor) makeMark(pt image.Point) *mark {
 	return m
 }
 
+func (e *Editor) brushTool() bool {
+	return e.tool == "pen" || e.tool == "highlighter" || e.tool == "mosaic"
+}
+
 func (e *Editor) startMark(pt image.Point) *mark {
 	m := e.makeMark(pt)
 	if m.kind == "mosaic" && !e.maskBrush {
@@ -55,8 +59,11 @@ func (e *Editor) startMark(pt image.Point) *mark {
 			e.grid = newPixelGrid(e.src, m.block)
 		}
 		m.rectMask = e.grid
-	} else if m.kind == "pen" || m.kind == "highlighter" || m.kind == "mosaic" {
-		m.pixels = &brush{tiles: map[image.Point]*patch{}, seen: map[image.Point]bool{}}
+	} else if e.brushTool() {
+		m.pixels = &brush{tiles: make(map[image.Point]*patch)}
+		if m.kind == "mosaic" {
+			m.pixels.seen = make(map[image.Point]bool)
+		}
 		m.extend(pt, false, e.src)
 	}
 	return m
@@ -64,6 +71,9 @@ func (e *Editor) startMark(pt image.Point) *mark {
 
 func (m *mark) extend(end image.Point, shift bool, img image.Image) {
 	if m.pixels != nil {
+		if end == m.to && !m.pixels.bounds.Empty() {
+			return
+		}
 		if m.kind == "mosaic" {
 			m.mosaicLine(img, m.to, end)
 		} else {
@@ -86,7 +96,7 @@ func (m *mark) extend(end image.Point, shift bool, img image.Image) {
 
 // Brushes allocate only touched tiles. A frame uploads each dirty tile once,
 // even when Windows delivered several pointer samples since the last frame.
-const patchSize = 128
+const patchSize = 64
 
 type patch struct {
 	rgba    *image.RGBA
@@ -101,6 +111,24 @@ type brush struct {
 	bounds image.Rectangle
 }
 
+func (b *brush) writable(origin image.Point, size int) *image.RGBA {
+	tile := b.tiles[origin]
+	if tile == nil {
+		tile = &patch{rgba: image.NewRGBA(image.Rect(0, 0, size, size).Add(origin))}
+		b.tiles[origin] = tile
+	}
+	// MyGo reads the last submitted frame until the next texture update.
+	if tile.texture != nil && !tile.dirty {
+		if tile.spare == nil {
+			tile.spare = make([]byte, len(tile.rgba.Pix))
+		}
+		copy(tile.spare, tile.rgba.Pix)
+		tile.spare, tile.rgba.Pix = tile.rgba.Pix, tile.spare
+	}
+	tile.dirty = true
+	return tile.rgba
+}
+
 func (b *brush) each(r image.Rectangle, paint func(*image.RGBA, image.Rectangle)) {
 	if r.Empty() {
 		return
@@ -108,30 +136,17 @@ func (b *brush) each(r image.Rectangle, paint func(*image.RGBA, image.Rectangle)
 	b.bounds = b.bounds.Union(r)
 	for y := r.Min.Y / patchSize * patchSize; y < r.Max.Y; y += patchSize {
 		for x := r.Min.X / patchSize * patchSize; x < r.Max.X; x += patchSize {
-			origin := image.Pt(x, y)
-			tile := b.tiles[origin]
-			if tile == nil {
-				tile = &patch{rgba: image.NewRGBA(image.Rect(x, y, x+patchSize, y+patchSize))}
-				b.tiles[origin] = tile
-			}
-			// MyGo can use tightly packed pixels directly. Keep the last
-			// submitted frame immutable until its successor is published.
-			if tile.texture != nil && !tile.dirty {
-				if tile.spare == nil {
-					tile.spare = make([]byte, len(tile.rgba.Pix))
-				}
-				copy(tile.spare, tile.rgba.Pix)
-				tile.spare, tile.rgba.Pix = tile.rgba.Pix, tile.spare
-			}
-			paint(tile.rgba, r.Intersect(tile.rgba.Rect))
-			tile.dirty = true
+			dst := b.writable(image.Pt(x, y), patchSize)
+			paint(dst, r.Intersect(dst.Rect))
 		}
 	}
 }
 
-func (b *brush) draw(p *ui.Painter, visible image.Rectangle) {
+func (b *brush) draw(p *ui.Painter, visible image.Rectangle, scale int) {
 	for _, tile := range b.tiles {
-		if !tile.rgba.Rect.Overlaps(visible) {
+		r := tile.rgba.Rect
+		r.Min, r.Max = r.Min.Mul(scale), r.Max.Mul(scale)
+		if !r.Overlaps(visible) {
 			continue
 		}
 		if tile.texture == nil || tile.dirty {
@@ -139,12 +154,15 @@ func (b *brush) draw(p *ui.Painter, visible image.Rectangle) {
 			frame.Rect = image.Rectangle{Max: frame.Rect.Size()}
 			if tile.texture == nil {
 				tile.texture = ui.NewBitmap(&frame)
+				if scale > 1 {
+					tile.texture.Pixelated()
+				}
 			} else {
 				tile.texture.Update(&frame)
 			}
 		}
 		tile.dirty = false
-		p.Image(tile.texture, widget.Rect(tile.rgba.Rect), ui.FillBox)
+		p.Image(tile.texture, widget.Rect(r), ui.FillBox)
 	}
 }
 
@@ -154,6 +172,17 @@ func (b *brush) seal() {
 	}
 }
 
+// A mosaic stores one color per block. Leave untouched cells transparent
+// and expand with nearest-neighbor sampling in both preview and export.
+func (m *mark) paintCell(src image.Image, pt image.Point) {
+	const cells = 16
+	r := image.Rect(0, 0, m.block, m.block).Add(pt).Intersect(src.Bounds())
+	m.pixels.bounds = m.pixels.bounds.Union(r)
+	cell := pt.Div(m.block)
+	dst := m.pixels.writable(cell.Div(cells).Mul(cells), cells)
+	dst.SetRGBA(cell.X, cell.Y, average(src, r.Add(m.shift)))
+}
+
 func (m *mark) resampleMosaic(src image.Image) {
 	if m.kind != "mosaic" || m.pixels == nil {
 		return
@@ -161,11 +190,7 @@ func (m *mark) resampleMosaic(src image.Image) {
 	cells := m.pixels.seen
 	m.pixels = &brush{tiles: make(map[image.Point]*patch), seen: cells}
 	for pt := range cells {
-		r := image.Rect(0, 0, m.block, m.block).Add(pt).Intersect(src.Bounds())
-		fill := image.NewUniform(average(src, r.Add(m.shift)))
-		m.pixels.each(r, func(dst *image.RGBA, clip image.Rectangle) {
-			draw.Draw(dst, clip, fill, image.Point{}, draw.Src)
-		})
+		m.paintCell(src, pt)
 	}
 }
 
@@ -218,19 +243,26 @@ func average(img image.Image, r image.Rectangle) color.RGBA {
 	var red, green, blue, n int
 	// Bound the work on a zoomed-out long picture, sampling a regular grid.
 	step := max(1, min(r.Dx(), r.Dy())/8)
-	rgba, _ := img.(*image.RGBA)
-	for y := r.Min.Y; y < r.Max.Y; y += step {
-		for x := r.Min.X; x < r.Max.X; x += step {
-			var c color.RGBA
-			if rgba != nil {
-				c = rgba.RGBAAt(x, y)
-			} else {
-				c = color.RGBAModel.Convert(img.At(x, y)).(color.RGBA)
+	if rgba, ok := img.(*image.RGBA); ok {
+		for y := r.Min.Y; y < r.Max.Y; y += step {
+			i := rgba.PixOffset(r.Min.X, y)
+			row := rgba.Pix[i : i+4*r.Dx()]
+			for x := 0; x < len(row); x += 4 * step {
+				red += int(row[x])
+				green += int(row[x+1])
+				blue += int(row[x+2])
+				n++
 			}
-			red += int(c.R)
-			green += int(c.G)
-			blue += int(c.B)
-			n++
+		}
+	} else {
+		for y := r.Min.Y; y < r.Max.Y; y += step {
+			for x := r.Min.X; x < r.Max.X; x += step {
+				c := color.RGBAModel.Convert(img.At(x, y)).(color.RGBA)
+				red += int(c.R)
+				green += int(c.G)
+				blue += int(c.B)
+				n++
+			}
 		}
 	}
 	return color.RGBA{R: uint8(red / n), G: uint8(green / n), B: uint8(blue / n), A: 255}
@@ -260,9 +292,7 @@ func (m *mark) mosaicLine(img image.Image, a, b image.Point) {
 				continue
 			}
 			m.pixels.seen[origin] = true
-			cell := image.Rect(x, y, x+block, y+block).Intersect(img.Bounds())
-			fill := image.NewUniform(average(img, cell))
-			m.pixels.each(cell, func(dst *image.RGBA, clip image.Rectangle) { draw.Draw(dst, clip, fill, image.Point{}, draw.Src) })
+			m.paintCell(img, origin)
 		}
 	}
 }
@@ -340,6 +370,16 @@ func (m *mark) hit(pt image.Point, tol int) bool {
 	if m.pixels != nil {
 		// Look up just the patches under the pointer, even for long strokes.
 		probe := image.Rect(q.X-tol, q.Y-tol, q.X+tol+1, q.Y+tol+1).Intersect(m.pixels.bounds)
+		if n := m.block; n > 0 {
+			for y := probe.Min.Y / n * n; y < probe.Max.Y; y += n {
+				for x := probe.Min.X / n * n; x < probe.Max.X; x += n {
+					if m.pixels.seen[image.Pt(x, y)] {
+						return true
+					}
+				}
+			}
+			return false
+		}
 		for ty := probe.Min.Y / patchSize * patchSize; ty < probe.Max.Y; ty += patchSize {
 			for tx := probe.Min.X / patchSize * patchSize; tx < probe.Max.X; tx += patchSize {
 				tile := m.pixels.tiles[image.Pt(tx, ty)]
@@ -381,7 +421,14 @@ func (m *mark) draw(p *ui.Painter, visible image.Rectangle) {
 	}
 	p.Transform(ui.Matrix{A: 1, D: 1, X: float32(m.shift.X), Y: float32(m.shift.Y)}, func() {
 		if m.pixels != nil {
-			m.pixels.draw(p, visible.Sub(m.shift))
+			if m.block > 0 {
+				// The last block at an image edge can be only partly filled.
+				p.Clip(widget.Rect(m.pixels.bounds), 0, func() {
+					m.pixels.draw(p, visible.Sub(m.shift), m.block)
+				})
+			} else {
+				m.pixels.draw(p, visible.Sub(m.shift), 1)
+			}
 			return
 		}
 		x, y := float32(m.from.X), float32(m.from.Y)

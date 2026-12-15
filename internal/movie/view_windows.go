@@ -554,8 +554,26 @@ func (m *movieEditor) toolbar() {
 		ui.Dynamic(func() {
 			m.revision.Get()
 			if m.strip.marked.Get() || m.strip.rangeMode.Get() {
-				cutButton("trash", "删除区间", "删除橙色选区  Delete", func() { m.action("delete") }).Style(st.Background(st.Hex("#993d4b"))).Disabled(func() bool { return !m.strip.marked.Get() })
+				cutButton("trash", "删除区间", "删除橙色选区  Delete", func() { m.action("delete") }).Style(st.Background(st.Hex("#993d4b"))).Disabled(func() bool {
+					sel := m.strip.selection.Get()
+					return !m.strip.marked.Get() || sel.hi-sel.lo >= m.strip.total
+				})
 				cutButton("close", "取消", "取消区间选择  Esc", m.strip.clearRange)
+				ui.Text(func() string {
+					sel := m.strip.selection.Get()
+					if sel.hi <= sel.lo {
+						return "拖动选择区间"
+					}
+					if sel.hi-sel.lo >= m.strip.total {
+						return "请至少保留一帧"
+					}
+					length := "已选 " + movieTime(sel.hi-sel.lo)
+					if size.Get().Width < 1050 {
+						return length
+					}
+					return movieTime(sel.lo) + "  –  " + movieTime(sel.hi) + "     ·     " + length
+				}).Style(st.SingleLine(true), st.FontSize(12), st.FontWeight(st.Semibold), st.TextColor(st.Hex("#ffbd74")),
+					st.Margin(0, 6, 0, 6), st.Background(st.Hex("#3b3029")), st.Padding(5, 10, 5, 10), st.Radius(6))
 				return
 			}
 			tab, k := m.tab.Get(), m.canvas.item.Get()
@@ -602,7 +620,7 @@ func (m *movieEditor) status() {
 			case note != "":
 				tint = widget.Amber
 			case m.strip.marked.Get():
-				note = "按 Delete 删除橙色区间    ·    Esc 取消    ·    Ctrl + Z 撤销"
+				note = "拖动橙色手柄调整区间    ·    Delete 删除    ·    Esc 取消    ·    Ctrl + Z 撤销"
 			case m.strip.rangeMode.Get():
 				note = "在时间轴上拖动框选要删除的区间    ·    Esc 取消"
 			case last != "":

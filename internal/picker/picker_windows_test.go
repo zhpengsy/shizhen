@@ -259,6 +259,47 @@ func TestBrushAndTileEdges(t *testing.T) {
 	}
 }
 
+func TestBrushShortcuts(t *testing.T) {
+	src := testkit.Pattern(800, 1900)
+	e := New(State{Kind: "shot", Full: true, Long: true}, src, nil, nil)
+	v := ui.NewTester(e.View, 940, 720)
+	defer v.Close()
+	pt := widget.Point(340, 224)
+	for _, key := range []ui.Key{ui.KeyP, ui.KeyH, ui.KeyM} {
+		v.Key(0, key)
+		v.MoveTo(pt)
+		v.HoldModifiers(ui.Ctrl)
+		v.Scroll(pt, 0, -120)
+		v.Scroll(pt, 0, -120)
+		if e.weight != 2 || e.offset != 0 || !e.hasTip {
+			t.Fatal("zoom stroke without scrolling", key, e.weight, e.offset)
+		}
+		v.Scroll(pt, 0, 120)
+		v.HoldModifiers(0)
+		if e.weight != 1 || e.offset != 0 {
+			t.Fatal("decrease stroke", key, e.weight, e.offset)
+		}
+	}
+	button(t, v, e, "brush")
+	v.Drag(pt, widget.Point(450, 224))
+	v.Key(0, ui.KeyV)
+	v.ClickAt(pt)
+	original := e.marks[0]
+	v.Key(0, ui.KeyLeft)
+	v.Key(ui.Shift, ui.KeyDown)
+	if e.focus != 0 || e.area != src.Rect || e.marks[0].shift != image.Pt(-1, 10) || original.shift != (image.Point{}) {
+		t.Fatal("arrow keys should move only the chosen annotation", e.area, e.focus, e.marks[0].shift)
+	}
+	v.Key(ui.Ctrl, ui.KeyZ)
+	if e.marks[0].shift != image.Pt(-1, 0) {
+		t.Fatal("nudge not undoable")
+	}
+	v.Scroll(pt, 0, 120)
+	if e.offset <= 0 {
+		t.Fatal("normal long image scroll stopped working")
+	}
+}
+
 func TestSelectionGestures(t *testing.T) {
 	src := testkit.Pattern(840, 610)
 	var c Choice

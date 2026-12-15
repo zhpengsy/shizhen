@@ -258,13 +258,14 @@ func (e *Editor) palette(p *ui.Painter, r ui.Rect) {
 	}
 	p.Fill(widget.Box(x+4, r.Y+7, 1, 17), widget.Stroke, 0)
 	x += 10
+	title := widget.Pick(e.brushTool(), "调整粗细 (Ctrl+滚轮)", "")
 	for i, d := range []float32{5, 8, 12} {
 		b := widget.Box(x, y-11, 25, 22)
 		if i == e.weight {
 			p.Fill(b, widget.Pale, 5)
 		}
 		p.Fill(widget.Box(x+(25-d)/2, y-d/2, d, d), widget.Pick(i == e.weight, widget.Blue, widget.Ink), d/2)
-		e.targetBox(fmt.Sprint("weight", i), "", b)
+		e.targetBox(fmt.Sprint("weight", i), title, b)
 		x += 26
 	}
 }

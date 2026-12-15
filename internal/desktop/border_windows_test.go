@@ -66,12 +66,21 @@ func TestControllerBounds(t *testing.T) {
 		{image.Rectangle{}, -769, 22},
 		{image.Rect(-1920, 0, 0, 500), -769, 604},
 		{image.Rect(-1220, 0, -600, 1080), -1268, 22},
+		// Only a narrow gap above the taskbar is available.
+		{image.Rect(-1920, 0, 0, 924), -769, 622},
+		// No complete fit. Keep as much of the recording visible as possible.
+		{image.Rect(-1920, 0, 0, 970), -769, 622},
+		{image.Rect(-1920, 0, -402, 1080), -262, 4},
 		{screen, -769, 22},
 	} {
 		pos := ControllerBounds(d, screen, tc.video)
 		if pos.X != tc.x || pos.Y != tc.y {
 			t.Errorf("bad controller position for %v: %+v", tc.video, pos)
 		}
+	}
+	scroll := FloatingBounds(d, screen, image.Rect(-1920, 0, 0, 910), 454, 60)
+	if scroll.X != -867 || scroll.Y != 616 {
+		t.Fatal("scroll bar should fit below the rectangle", scroll)
 	}
 }
 

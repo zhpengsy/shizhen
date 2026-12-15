@@ -88,7 +88,7 @@ func (s *Studio) controlView() {
 				keyButton("close", "取消长截图", bg, s.Stop)
 				keyButton("check", "完成长截图  "+b.StopKey, widget.Blue, s.FinishScroll)
 			case "recording":
-				keyButton(widget.Pick(b.Paused, "play", "pause"), "暂停或继续  "+b.PauseKey, bg, s.Pause)
+				keyButton(widget.Pick(b.Paused, "play", "pause"), widget.Pick(b.Paused, "继续录制", "暂停录制")+"  "+b.PauseKey, bg, s.Pause)
 				keyButton("stop", "停止并保存  "+b.StopKey, widget.Coral, s.Stop)
 			default:
 				keyButton("close", "取消", bg, s.Stop)

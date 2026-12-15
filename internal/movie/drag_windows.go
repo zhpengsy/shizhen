@@ -21,7 +21,12 @@ func (s *movieStrip) cancelDrag() {
 		s.repaint()
 		return
 	}
-	s.clearRange()
+	if s.drag == "range" && s.beforeResize.hi > s.beforeResize.lo {
+		s.selection.Set(s.beforeResize)
+		s.beforeResize = cutRange{}
+	} else if s.drag != "scroll" {
+		s.clearRange()
+	}
 	s.drag = ""
 	s.cursor.Set(st.CursorPointer)
 	s.scroll(s.oldOffset)

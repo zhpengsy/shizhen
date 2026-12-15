@@ -14,10 +14,11 @@ import (
 // lock, settings and global hotkeys. OCR receives only selected grayscale
 // pixels and returns text. Only a pin sends image pixels back to the tray.
 const (
-	Capture = "--shizhen-capture"
-	Posters = "--shizhen-posters"
-	OCR     = "--shizhen-ocr"
-	Editor  = "--shizhen-editor"
+	Capture   = "--shizhen-capture"
+	Posters   = "--shizhen-posters"
+	Filmstrip = "--shizhen-filmstrip"
+	OCR       = "--shizhen-ocr"
+	Editor    = "--shizhen-editor"
 )
 
 func Command(ctx context.Context, arg string) (*exec.Cmd, error) {

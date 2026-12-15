@@ -131,7 +131,14 @@ func TestNativeMovie(t *testing.T) {
 	}
 	for range 4 {
 		capture("")
-		until("filmstrip", func() bool { return len(m.strip.cache) > 0 && !m.strip.loading })
+		until("filmstrip", func() bool {
+			for _, thumb := range m.strip.cache {
+				if thumb != nil {
+					return !m.strip.loading
+				}
+			}
+			return false
+		})
 	}
 	until("original audio waveform", func() bool { return !m.strip.scanning && len(m.strip.voices[src].peaks) > 0 })
 	capture("video-editor")
@@ -180,7 +187,12 @@ func TestNativeMovie(t *testing.T) {
 	})
 	until("export", func() bool { return m.cancel == nil && m.output.Peek() != "" })
 	var path string
-	mygo.RunOnMain(func() { path = m.output.Peek() })
+	mygo.RunOnMain(func() {
+		path = m.output.Peek()
+		if m.draft != "" || !m.dirty() {
+			t.Error("exporting without a draft lost the unsaved edits warning")
+		}
+	})
 	out, err := readClip(path)
 	if err != nil || out.Duration < 600*time.Millisecond || out.Duration > 850*time.Millisecond {
 		t.Fatal(out, err)
