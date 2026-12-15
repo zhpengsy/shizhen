@@ -16,6 +16,8 @@ import (
 )
 
 func (m *movieEditor) switchTab(tab string) {
+	m.showInspector()
+	m.strip.clearRange()
 	m.typing = false
 	m.canvas.clearSelection()
 	m.tab.Set(tab)
@@ -27,18 +29,10 @@ func (m *movieEditor) switchTab(tab string) {
 }
 func (m *movieEditor) speed(c edit.Clip) {
 	ui.Row().Style(st.Height(28), st.Align(st.Center), st.Gap(2)).Children(func() {
-		for _, rate := range []int{50, 75, 100, 150, 200} {
+		for _, rate := range movieRates {
 			text := fmt.Sprintf("%g×", float64(rate)/100)
 			on := c.Rate() == float64(rate)/100
-			clickRow(text, func() {
-				if m.busy.Peek() != "" {
-					return
-				}
-				m.pause()
-				if m.project.SetSpeed(rate) {
-					m.changed()
-				}
-			}).Tooltip("片段速度 "+text).Style(st.Width(0), st.Grow(1), st.Height(26), st.Radius(5),
+			clickRow(text, func() { m.changeSpeed(rate) }).Tooltip("片段速度 "+text).Style(st.Width(0), st.Grow(1), st.Height(26), st.Radius(5),
 				st.Background(pick(on, blue, cutTile)), st.Hover(st.Background(pick(on, blue, cutLine)))).Children(func() {
 				ui.Text(text).Style(st.FontSize(12), st.TextColor(pick(on, white, cutDim)))
 			})
@@ -52,6 +46,7 @@ func (m *movieEditor) tool(kind string) {
 	m.pause()
 	m.commitCaption(true)
 	m.theater.Set(false)
+	m.showInspector()
 	m.notice.Set("")
 	switch kind {
 	case "music":
@@ -149,6 +144,7 @@ func (m *movieEditor) commitCaption(includeNew bool) {
 				m.notice.Set("")
 				m.output.Set("")
 				m.textRevision.Set(m.textRevision.Peek() + 1)
+				m.scheduleRecovery()
 			}
 		}
 	} else if includeNew && v.selected.Peek() < 0 {
@@ -230,6 +226,8 @@ func (m *movieEditor) newItem(l edit.Layer) {
 	m.changed()
 }
 func (m *movieEditor) pickItem(k int) {
+	m.showInspector()
+	m.strip.clearRange()
 	if k < 0 || k >= len(m.project.Items) {
 		return
 	}

@@ -41,7 +41,8 @@ func (m *movieEditor) chooseMusic() {
 	}
 	m.insertMusic(paths[0])
 }
-func (m *movieEditor) insertMusic(path string) {
+func (m *movieEditor) insertMusic(path string) { m.placeMusic(path, false) }
+func (m *movieEditor) placeMusic(path string, usePlayhead bool) {
 	p, err := openMusic(path)
 	if err != nil {
 		m.notice.Set(err.Error())
@@ -54,7 +55,7 @@ func (m *movieEditor) insertMusic(path string) {
 	m.switchTab("配乐")
 	t := &m.project
 	start := t.At
-	if t.Music.Path != "" {
+	if !usePlayhead && t.Music.Path != "" {
 		start = t.Music.Start
 	}
 	if start >= t.Clips.Duration() {

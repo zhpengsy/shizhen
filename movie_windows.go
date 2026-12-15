@@ -85,21 +85,25 @@ func runMovieEditor(args []string) {
 		m.openWindow()
 		m.win.Show()
 		m.win.Focus()
-		if ext == draftExt {
-			m.loadDraft(args[1])
-		} else {
-			m.load([]string{args[1]})
-		}
+		m.openInitial(args[1])
 	})
 	_ = mygo.App.Run()
 }
 
 type movieEditor struct {
+	recovery                            *recoveryFile
+	backedUp, noRecovery                *ui.Signal[bool]
+	cleanExit                           bool
+	library                             movieLibrary
+	clipboard                           movieClipboard
+	link                                *ui.Signal[bool]
+	lastVolume                          map[string]int
 	win                                 *mygo.Window
 	folder                              string
 	draft                               string
 	project                             edit.Timeline
 	saved                               edit.Project
+	savedUnlinked                       bool
 	closed, confirming, discard         bool
 	busy, notice, output                *ui.Signal[string]
 	cancel                              context.CancelFunc
@@ -135,6 +139,10 @@ func newMovieEditor(folder string) *movieEditor {
 		playing: ui.NewSignal(false), player: ui.NewSignal[*ui.VideoPlayer](nil)}
 	m.theater, m.help, m.exportOpen, m.dropping = ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false)
 	m.exportFolder = folder
+	m.link = ui.NewSignal(true)
+	m.lastVolume = make(map[string]int)
+	m.backedUp, m.noRecovery = ui.NewSignal(false), ui.NewSignal(false)
+	m.library.init()
 	m.strip.init(m)
 	m.tab, m.caption = ui.NewSignal("片段"), ui.NewSignal("")
 	m.textRevision = ui.NewSignal(0)
@@ -163,7 +171,8 @@ func (m *movieEditor) beforeClose(e *mygo.CloseEvent) {
 		return
 	}
 	m.commitCaption(true)
-	if m.discard || m.saved.SameContent(m.project.Snapshot()) {
+	if m.discard || !m.dirty() {
+		m.cleanExit = true
 		return
 	}
 	e.PreventDefault()
@@ -190,6 +199,9 @@ func (m *movieEditor) beforeClose(e *mygo.CloseEvent) {
 }
 func (m *movieEditor) close() {
 	m.closed = true
+	if m.recovery != nil {
+		m.recovery.release(m.cleanExit && len(m.project.Clips) > 0)
+	}
 	if m.clock != nil {
 		m.clock.Stop()
 	}
@@ -206,7 +218,8 @@ func (m *movieEditor) close() {
 	}
 }
 
-func (m *movieEditor) load(paths []string) {
+func (m *movieEditor) load(paths []string) { m.loadAt(paths, -1) }
+func (m *movieEditor) loadAt(paths []string, at time.Duration) {
 	if len(paths) == 0 || m.busy.Peek() != "" || m.closed {
 		return
 	}
@@ -236,6 +249,10 @@ func (m *movieEditor) load(paths []string) {
 				return
 			}
 			first := len(m.project.Clips) == 0
+			if at >= 0 && !first {
+				m.insertClip(clips[0], at)
+				return
+			}
 			if !m.project.Append(clips...) {
 				m.notice.Set("无法添加这些视频，原有片段已保留")
 				return
@@ -245,7 +262,8 @@ func (m *movieEditor) load(paths []string) {
 				m.projectTitle = filepath.Base(clips[0].Path)
 			}
 			if first && len(clips) == 1 {
-				m.saved = m.project.Snapshot()
+				m.rememberMedia()
+				m.markSaved(m.project.Snapshot())
 			}
 			m.strip.zoom = 1
 			m.changed()
@@ -303,7 +321,7 @@ func (m *movieEditor) exportAs(gif bool) {
 				m.notice.Set(fmt.Sprintf("导出失败，%v", err))
 			default:
 				if m.draft == "" {
-					m.saved = project
+					m.markSaved(project)
 					m.textRevision.Set(m.textRevision.Peek() + 1)
 				}
 				m.output.Set(path)
@@ -320,6 +338,15 @@ func (m *movieEditor) action(key string) {
 	t := &m.project
 	m.pause()
 	m.notice.Set("")
+	if m.strip.marked.Peek() && key == "delete" {
+		m.deleteRange()
+		return
+	}
+	if m.strip.rangeMode.Peek() && key == "delete" {
+		m.notice.Set("请先拖动框选要删除的区间")
+		return
+	}
+	m.strip.clearRange()
 	if key == "split" || key == "delete" || key == "in" || key == "out" {
 		if k := m.canvas.item.Peek(); k >= 0 && k < len(t.Items) {
 			item := t.Items[k]
@@ -429,10 +456,13 @@ func (m *movieEditor) changeVolume(percent int) {
 }
 
 func (m *movieEditor) edited() {
+	m.strip.clearRange()
+	m.rememberMedia()
 	m.strip.rebuild()
 	m.notice.Set("")
 	m.output.Set("")
 	m.revision.Set(m.revision.Peek() + 1)
+	m.scheduleRecovery()
 	m.strip.repaint()
 }
 func (m *movieEditor) changed() {

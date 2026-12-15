@@ -77,6 +77,9 @@ func (m *movieEditor) shortcuts() {
 	ui.Shortcut(0, ui.KeyF1, m.openHelp)
 	key(0, ui.KeyT, func() { m.tool("text") })
 	key(0, ui.KeyF, m.toggleTheater)
+	key(0, ui.KeyR, m.rangeTool)
+	key(ui.Ctrl, ui.KeyC, m.copySelection)
+	key(ui.Ctrl, ui.KeyV, m.pasteSelection)
 	ui.Shortcut(ui.Ctrl|ui.Shift, ui.KeyG, func() { m.exportAs(true) })
 	for _, op := range []struct {
 		mod  ui.Modifiers
@@ -100,6 +103,11 @@ func (m *movieEditor) shortcuts() {
 			m.canvas.pointer(ui.PointerEvent{Kind: ui.PointerCancel})
 			return
 		}
+		if m.strip.marked.Peek() || m.strip.rangeMode.Peek() {
+			m.strip.clearRange()
+			m.notice.Set("")
+			return
+		}
 		if m.theater.Peek() {
 			m.toggleTheater()
 			return
@@ -116,11 +124,13 @@ func (m *movieEditor) view() {
 		m.header()
 		ui.Row().Style(st.Height(0), st.Grow(1), st.Gap(8), st.Margin(0, 10, 0, 10)).Children(func() {
 			m.toolRail()
-			ui.Column().Style(st.Grow(1), st.Width(0), st.Height(st.Fill), st.Gap(8)).Children(func() {
+			ui.Column().Style(st.Grow(1), st.Width(0), st.Height(st.Fill)).Children(func() {
 				ui.Row().Style(st.Height(0), st.Grow(1), st.Gap(8)).Children(func() {
+					m.mediaPanel()
 					m.stage()
 					m.properties()
 				})
+				m.strip.splitter()
 				ui.Column().Hidden(m.theater.Get).Style(st.Radius(9), st.Background(cutPanel), st.Overflow(st.Clip)).Children(func() {
 					m.toolbar()
 					cutRule()
@@ -159,8 +169,13 @@ func (m *movieEditor) header() {
 		ui.Text(func() string {
 			m.revision.Get()
 			m.textRevision.Get()
-			if !m.saved.SameContent(m.project.Snapshot()) {
-				return "有未保存的修改"
+			m.library.paths.Get()
+			m.link.Get()
+			if m.noRecovery.Get() {
+				return "请手动存草稿"
+			}
+			if m.dirty() {
+				return pick(m.backedUp.Get(), "已自动备份", "有未保存的修改")
 			}
 			return pick(m.draft != "", "草稿已保存", "")
 		}).Style(st.FontSize(12), st.TextColor(cutDim), st.Margin(0, 6, 0, 0))
@@ -222,9 +237,15 @@ func (m *movieEditor) toolRail() {
 	size := ui.Current().Size()
 	ui.Column().Hidden(m.theater.Get).Style(st.Width(70), st.Height(st.Fill), st.Background(cutPanel), st.Radius(9), st.Align(st.Center), st.Padding(7, 0, 7, 0), st.Gap(2)).Children(func() {
 		button := func(icon, name, tip string, click func()) ui.Element {
-			on := func() bool { active, _ := m.currentTool(); return active == icon }
+			on := func() bool {
+				if icon == "library" {
+					return m.library.open.Get()
+				}
+				active, _ := m.currentTool()
+				return active == icon
+			}
 			ctl := ui.Column().Role(ui.RoleButton).Label(name).Tooltip(tip).Focusable().OnClick(click).Selected(on).
-				Style(st.Width(58), st.Height(func() float32 { return clamp((size.Get().Height-140)/9, 44, 62) }), st.Align(st.Center), st.Justify(st.Center), st.Gap(3), st.Radius(7), st.Cursor(st.CursorPointer),
+				Style(st.Width(58), st.Height(func() float32 { return clamp((size.Get().Height-146)/10, 42, 62) }), st.Align(st.Center), st.Justify(st.Center), st.Gap(3), st.Radius(7), st.Cursor(st.CursorPointer),
 					st.Background(func() st.Color { return pick(on(), cutSelected, cutPanel) }), st.Hover(st.Background(cutLine)), st.Disabled(st.Opacity(.45)))
 			ctl.Children(func() {
 				ui.Icon(vectors()[icon]).Style(st.Size(20), st.TextColor(func() st.Color { return pick(on() || icon == "import", cutBright, cutLight) }))
@@ -233,6 +254,7 @@ func (m *movieEditor) toolRail() {
 			return ctl
 		}
 		divider := func() { ui.Box().Style(st.Height(1), st.Width(40), st.Margin(5, 0, 5, 0), st.Background(cutLine)) }
+		button("library", "素材库", "展开或收起项目素材", func() { m.library.open.Set(!m.library.open.Peek()) })
 		button("import", "添加视频", "追加 MP4 到时间轴  Ctrl + O", m.add).Disabled(func() bool { return m.busy.Get() != "" })
 		divider()
 		for _, tool := range []struct{ icon, name, tip string }{
@@ -256,7 +278,7 @@ func (m *movieEditor) toolRail() {
 
 func (m *movieEditor) properties() {
 	size := ui.Current().Size()
-	ui.Column().Hidden(m.theater.Get).Disabled(m.unavailable).Style(st.Width(func() float32 { return clamp(size.Get().Width*.25, 252, 310) }), st.Height(st.Fill), st.Background(cutPanel), st.Radius(9), st.Overflow(st.Clip)).Children(func() {
+	ui.Column().Hidden(func() bool { return m.theater.Get() || m.library.open.Get() && m.library.narrow() }).Disabled(m.unavailable).Style(st.Width(func() float32 { return clamp(size.Get().Width*.25, 252, 310) }), st.Height(st.Fill), st.Background(cutPanel), st.Radius(9), st.Overflow(st.Clip)).Children(func() {
 		ui.Dynamic(func() {
 			m.revision.Get()
 			i := m.active.Get()
@@ -467,7 +489,7 @@ func (m *movieEditor) volume(level int, music bool) {
 		}
 	}
 	ui.Row().Style(st.Align(st.Center), st.Gap(6)).Children(func() {
-		cutButton(pick(level == 0, "silent", "sound"), "", pick(music, "静音或恢复配乐", "静音或恢复原声"), func() { commit(pick(level == 0, 100, 0)) })
+		cutButton(pick(level == 0, "silent", "sound"), "", pick(music, "静音或恢复配乐", "静音或恢复原声"), func() { m.toggleMute(level, music) })
 		ui.Text(pick(music, "音量", "原声")).Style(st.TextColor(cutDim))
 		var width float32
 		var slider ui.Element
@@ -505,6 +527,15 @@ func (m *movieEditor) volume(level int, music bool) {
 }
 
 func (m *movieEditor) toolbar() {
+	size := ui.Current().Size()
+	option := func(icon, name, tip string, do func(), active func() bool) {
+		ui.DynamicOn(func() bool { return size.Get().Width < 1010 }, func(small bool) {
+			q := cutButton(icon, pick(small, "", name), tip, do).Label(name)
+			if active != nil {
+				q.Selected(active).Style(st.Background(func() st.Color { return pick(active(), cutSelected, cutPanel) }))
+			}
+		})
+	}
 	ui.Row().Disabled(m.unavailable).Style(st.Height(47), st.Padding(0, 9, 0, 9), st.Gap(2), st.Align(st.Center)).Children(func() {
 		for _, b := range []struct {
 			key, tip string
@@ -515,8 +546,14 @@ func (m *movieEditor) toolbar() {
 			cutButton(b.key, "", b.tip, func() { m.action(b.key) }).Disabled(func() bool { m.revision.Get(); m.textRevision.Get(); return !b.enabled() || m.busy.Get() != "" })
 		}
 		cutDivider()
+		option("range", "区间", "框选要删除的时间范围  R 或 Shift + 拖动", m.rangeTool, func() bool { return m.strip.rangeMode.Get() || m.strip.marked.Get() })
 		ui.Dynamic(func() {
 			m.revision.Get()
+			if m.strip.marked.Get() || m.strip.rangeMode.Get() {
+				cutButton("trash", "删除区间", "删除橙色选区  Delete", func() { m.action("delete") }).Style(st.Background(st.Hex("#993d4b"))).Disabled(func() bool { return !m.strip.marked.Get() })
+				cutButton("close", "取消", "取消区间选择  Esc", m.strip.clearRange)
+				return
+			}
 			tab, k := m.tab.Get(), m.canvas.item.Get()
 			name := "片段"
 			slice, remove := len(m.project.Clips) > 0, len(m.project.Clips) > 1
@@ -537,12 +574,12 @@ func (m *movieEditor) toolbar() {
 			cutButton("trash", "删除"+name, "删除选中内容  Delete", func() { m.action("delete") }).Style(st.Hover(st.Background(st.Hex("#863b4b")))).Disabled(!remove)
 		})
 		spacer()
-		cutButton("magnet", "吸附", "自动吸附，按住 Alt 临时关闭", func() { m.strip.magnet.Set(!m.strip.magnet.Peek()) }).
-			Selected(m.strip.magnet.Get).Style(st.Background(func() st.Color { return pick(m.strip.magnet.Get(), cutSelected, cutPanel) }))
+		option("link", "联动", "字幕和图片跟随视频剪辑，背景音乐连续播放", m.toggleLink, m.link.Get)
+		option("magnet", "吸附", "自动吸附，按住 Alt 临时关闭", func() { m.strip.magnet.Set(!m.strip.magnet.Peek()) }, m.strip.magnet.Get)
 		cutDivider()
 		cutButton("scaleDown", "", "缩小时间轴", func() { m.strip.zoomBy(.5) })
 		cutButton("scaleUp", "", "放大时间轴", func() { m.strip.zoomBy(2) })
-		cutButton("region", "适应窗口", "显示整段视频", func() { m.strip.zoomBy(0) })
+		option("region", "适应窗口", "适应窗口，显示整段视频", func() { m.strip.zoomBy(0) }, nil)
 	})
 }
 
@@ -560,6 +597,10 @@ func (m *movieEditor) status() {
 				icon, tint, note = "import", cutBright, "松开导入 MP4，或在播放头处添加一张图片或一首配乐"
 			case note != "":
 				tint = amber
+			case m.strip.marked.Get():
+				note = "按 Delete 删除橙色区间    ·    Esc 取消    ·    Ctrl + Z 撤销"
+			case m.strip.rangeMode.Get():
+				note = "在时间轴上拖动框选要删除的区间    ·    Esc 取消"
 			case last != "":
 				showFile = true
 				icon, tint = "check", st.Hex("#5bd9ae")
@@ -576,7 +617,7 @@ func (m *movieEditor) status() {
 				if len(m.strip.lanes) > 0 {
 					note = "拖标题条排序    ·    拖色块平移    ·    按住 Alt 暂停吸附    ·    Ctrl + 滚轮缩放"
 				}
-				if len(m.strip.lanes) > maxLanes {
+				if len(m.strip.lanes) > m.strip.rows() {
 					note = "在下方轨道滚动切换行    ·    拖中间平移，拖两端裁剪    ·    Ctrl + 滚轮缩放"
 				}
 			}

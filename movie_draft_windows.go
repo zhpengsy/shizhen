@@ -19,18 +19,24 @@ const draftExt = ".sze"
 const maxDraftBytes = 8 << 20
 
 type movieDraft struct {
-	Version int
-	Project edit.Project
+	Version  int
+	Project  edit.Project
+	Sources  []string `json:",omitempty"`
+	Unlinked bool     `json:",omitempty"`
 }
 
 func writeDraft(path string, p edit.Project) error {
+	return writeMovieDraft(path, movieDraft{Version: 2, Project: p})
+}
+func writeMovieDraft(path string, d movieDraft) error {
+	p := d.Project
 	if !strings.EqualFold(filepath.Ext(path), draftExt) {
 		return errors.New("草稿文件名应以 .sze 结尾")
 	}
 	if !p.Valid() {
 		return errors.New("部分轨道或导出设置无效，无法保存")
 	}
-	data, err := json.Marshal(movieDraft{Version: 2, Project: p})
+	data, err := json.Marshal(d)
 	if err != nil {
 		return err
 	}
@@ -68,7 +74,11 @@ func localAsset(path string, extensions ...string) error {
 	return nil
 }
 func readDraft(path string) (edit.Project, error) {
-	var empty edit.Project
+	d, err := readMovieDraft(path)
+	return d.Project, err
+}
+func readMovieDraft(path string) (movieDraft, error) {
+	var empty movieDraft
 	f, err := os.Open(path)
 	if err != nil {
 		return empty, err
@@ -119,7 +129,8 @@ func readDraft(path string) (edit.Project, error) {
 			}
 		}
 	}
-	return p, nil
+	d.Sources = validLibrary(d.Sources)
+	return d, nil
 }
 
 func (m *movieEditor) saveDraft() { m.storeDraft(false) }
@@ -154,38 +165,44 @@ func (m *movieEditor) storeDraft(saveAs bool) bool {
 			}
 		}
 	}
-	if err := writeDraft(path, m.project.Snapshot()); err != nil {
+	if err := writeMovieDraft(path, m.sessionDraft()); err != nil {
 		m.notice.Set(err.Error())
 		return false
 	}
-	m.saved = m.project.Snapshot()
+	m.markSaved(m.project.Snapshot())
 	m.draft = path
+	if m.recovery != nil {
+		m.recovery.clear(false, true)
+	}
 	m.output.Set(path)
 	m.textRevision.Set(m.textRevision.Peek() + 1)
 	m.notice.Set("")
 	return true
 }
 
-func (m *movieEditor) loadDraft(path string) {
+func (m *movieEditor) loadDraft(path string) { m.restoreDraft(path, false) }
+func (m *movieEditor) restoreDraft(path string, recovered bool) {
 	m.busy.Set("正在检查草稿素材…")
 	go func() {
-		p, err := readDraft(path)
+		d, err := readMovieDraft(path)
 		m.win.Update(func() {
 			if m.closed {
 				return
 			}
 			m.busy.Set("")
+			if err == nil && m.applyDraft(d, path, recovered) {
+				return
+			}
+			if recovered && m.recovery != nil {
+				m.recovery.release(false)
+				m.recovery, _ = freshRecovery(filepath.Dir(path))
+				m.noRecovery.Set(m.recovery == nil)
+			}
 			if err != nil {
 				m.notice.Set(err.Error())
-				return
-			}
-			if !m.project.Restore(p) {
+			} else {
 				m.notice.Set("无法读取草稿")
-				return
 			}
-			m.draft = path
-			m.saved = p
-			m.changed()
 		})
 	}()
 }

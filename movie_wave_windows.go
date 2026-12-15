@@ -106,11 +106,14 @@ func (s *movieStrip) loadWave(path string) {
 	}()
 }
 func (s *movieStrip) drawWave(p *ui.Painter, r, b ui.Rect, offset time.Duration, c st.Color) {
-	w := s.wave
+	s.paintWave(p, r, b, s.wave, offset, 1, c)
+}
+
+func (s *movieStrip) paintWave(p *ui.Painter, r, b ui.Rect, w movieWave, offset time.Duration, rate float64, c st.Color) {
 	if len(w.peaks) == 0 {
 		return
 	}
-	step := w.perSecond / float64(s.scale())
+	step := w.perSecond * rate / float64(s.scale())
 	at := offset.Seconds() * w.perSecond
 	mid := b.Y + b.H/2
 	for x := max(r.X+stripEdge, b.X); x < min(b.X+b.W, r.X+r.W-stripRight); x += 3 {
@@ -127,4 +130,41 @@ func (s *movieStrip) drawWave(p *ui.Painter, r, b ui.Rect, offset time.Duration,
 		h := max(1, float32(math.Sqrt(float64(height)))*(b.H-4))
 		p.Fill(box(x, mid-h/2, 2, h), c, 1)
 	}
+}
+
+// Request visible sources one at a time. The cache is bounded even after
+// browsing many files. Cache misses for silent videos are remembered too.
+func (s *movieStrip) requestVoice(visible map[string]bool, path string) {
+	if path == "" || s.scanning || s.m.win == nil || s.m.closed {
+		return
+	}
+	capacity := max(24, len(visible))
+	if len(s.voices) >= capacity {
+		for k := range s.voices {
+			if !visible[k] {
+				delete(s.voices, k)
+				if len(s.voices) < capacity {
+					break
+				}
+			}
+		}
+		if len(s.voices) >= capacity {
+			return
+		}
+	}
+	s.scanning = true
+	go func() {
+		w := readWave(s.ctx, path)
+		if s.ctx.Err() != nil {
+			return
+		}
+		s.m.win.Update(func() {
+			if s.m.closed {
+				return
+			}
+			s.scanning = false
+			s.voices[path] = w
+			s.repaint()
+		})
+	}()
 }

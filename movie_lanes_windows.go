@@ -29,10 +29,6 @@ type laneDrag struct {
 	start, end, offset time.Duration
 }
 
-func (s *movieStrip) barY() float32 {
-	return stripScroll + float32(min(len(s.lanes), maxLanes))*laneHeight
-}
-
 // Overlapping objects of the same kind occupy separate rows. The order of
 // the project slice (and therefore the stacking order) stays unchanged.
 func (s *movieStrip) rebuild() {
@@ -65,7 +61,7 @@ func (s *movieStrip) rebuild() {
 	if t.Music.Path != "" {
 		s.lanes = append(s.lanes, movieLane{kind: "music", keys: []int{musicKey}})
 	}
-	s.first = max(0, min(s.first, len(s.lanes)-maxLanes))
+	s.first = max(0, min(s.first, len(s.lanes)-s.rows()))
 	if k := s.m.canvas.item.Peek(); k >= 0 || s.m.tab.Peek() == "配乐" {
 		s.showLane(k)
 	}
@@ -73,7 +69,7 @@ func (s *movieStrip) rebuild() {
 func (s *movieStrip) showLane(key int) {
 	for i, l := range s.lanes {
 		if slices.Contains(l.keys, key) {
-			s.first = max(i-maxLanes+1, min(i, s.first))
+			s.first = max(i-s.rows()+1, min(i, s.firstLane()))
 			break
 		}
 	}
@@ -110,11 +106,12 @@ func (s *movieStrip) interval(k int) (time.Duration, time.Duration) {
 	return i.Start, i.End
 }
 func (s *movieStrip) hitLane(x, y float32) (int, string, bool) {
+	laneTop := s.laneStart()
 	row := int((y - laneTop) / laneHeight)
-	if y < laneTop || row >= maxLanes || row+s.first >= len(s.lanes) || x < stripEdge-2 || x > s.width-stripRight+2 {
+	if y < laneTop || row >= s.rows() || row+s.firstLane() >= len(s.lanes) || x < stripEdge-2 || x > s.width-stripRight+2 {
 		return 0, "", false
 	}
-	for _, k := range s.lanes[row+s.first].keys {
+	for _, k := range s.lanes[row+s.firstLane()].keys {
 		start, end := s.interval(k)
 		left, right := s.x(start), s.x(end)
 		if x < left || x > max(left+2, right) {
@@ -205,7 +202,8 @@ func (s *movieStrip) drawLanes(p *ui.Painter, r ui.Rect) {
 	if len(s.lanes) == 0 {
 		return
 	}
-	for row, l := range s.lanes[s.first:min(len(s.lanes), s.first+maxLanes)] {
+	laneTop, first, rows := s.laneStart(), s.firstLane(), s.rows()
+	for row, l := range s.lanes[first : first+rows] {
 		y := r.Y + laneTop + float32(row)*laneHeight
 		track := box(r.X+stripEdge, y, s.span(), laneHeight-5)
 		base, accent, tag := st.Hex("#553f84"), st.Hex("#bd9bff"), "字幕"
@@ -279,10 +277,10 @@ func (s *movieStrip) drawLanes(p *ui.Painter, r ui.Rect) {
 			}
 		})
 	}
-	if len(s.lanes) > maxLanes {
-		x, h := r.X+r.W-14, float32(laneHeight*maxLanes-5)
+	if len(s.lanes) > rows {
+		x, h := r.X+r.W-14, float32(laneHeight*rows-5)
 		p.Fill(box(x, r.Y+laneTop, 4, h), cutTile, 2)
 		unit := h / float32(len(s.lanes))
-		p.Fill(box(x, r.Y+laneTop+unit*float32(s.first), 4, unit*maxLanes), cutDim, 2)
+		p.Fill(box(x, r.Y+laneTop+unit*float32(first), 4, unit*float32(rows)), cutDim, 2)
 	}
 }

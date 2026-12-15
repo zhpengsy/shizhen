@@ -86,6 +86,7 @@ type state = Project
 type Timeline struct {
 	state
 	undo, redo []state
+	Unlinked   bool // leave timed overlays at absolute project times
 }
 
 func (t *Timeline) Selected() int         { i, _ := t.Clips.Locate(t.At); return i }
@@ -184,7 +185,7 @@ func (t *Timeline) Delete() bool {
 	}
 	i := t.Selected()
 	at := t.Clips[:i].Duration()
-	return t.commit(slices.Delete(slices.Clone(t.Clips), i, i+1), at)
+	return t.DeleteRange(at, at+t.Clips[i].Len())
 }
 
 func (t *Timeline) Move(dir int) bool {
@@ -209,7 +210,7 @@ func (t *Timeline) Reorder(i, j int) bool {
 		copy(next[j+1:i+1], next[j:i])
 	}
 	next[j] = t.Clips[i]
-	return t.commit(next, next[:j].Duration()+offset)
+	return t.reordered(next, i, j, next[:j].Duration()+offset)
 }
 
 func (t *Timeline) SetVolume(volume int) bool {
@@ -245,5 +246,5 @@ func (t *Timeline) Trim(i int, start bool, at time.Duration) bool {
 		// Keep the playhead inside the trimmed clip, on its last frame.
 		pos += max(0, c.Len()-c.Project(c.frame(1)))
 	}
-	return t.commit(next, pos)
+	return t.trimmed(next, i, start, pos)
 }

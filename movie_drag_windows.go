@@ -13,6 +13,13 @@ func (s *movieStrip) cancelDrag() {
 	if s.drag == "" {
 		return
 	}
+	if s.drag == "height" {
+		s.drag = ""
+		s.height.Set(s.oldHeight)
+		s.repaint()
+		return
+	}
+	s.clearRange()
 	s.drag = ""
 	s.cursor.Set(st.CursorPointer)
 	s.scroll(s.oldOffset)

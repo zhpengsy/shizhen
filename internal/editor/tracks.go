@@ -76,8 +76,7 @@ func (t *Timeline) SplitItem(index int) bool {
 	return t.commitProject(p)
 }
 
-// Ripple edits on the primary track don't move unrelated subtitles. Trim
-// the tail only when the whole movie gets shorter, in the same undo step.
+// Clamp independent tracks at the new end without mutating undo snapshots.
 func (p *Project) shorten(end time.Duration) {
 	for _, i := range p.Items {
 		if i.End <= end {

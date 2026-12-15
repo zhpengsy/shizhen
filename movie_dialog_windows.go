@@ -93,11 +93,11 @@ func (m *movieEditor) shortcutDialog() {
 	movieDialog(m.help, "剪辑快捷键", 510, func() {
 		for _, group := range [][][2]string{
 			{{"播放 / 暂停", "空格"}, {"逐帧移动", "←  /  →"}, {"上一段 / 下一段", "Ctrl + ←  /  Ctrl + →"}, {"开头 / 结尾", "Home  /  End"}, {"大图预览", "F"}},
-			{{"分割选中内容", "Ctrl + B"}, {"设为开头 / 结尾", "I  /  O"}, {"添加字幕", "T"}, {"删除选中内容", "Delete"}, {"撤销 / 重做", "Ctrl + Z  /  Ctrl + Y"}, {"缩放时间轴", "Ctrl + 滚轮"}, {"临时关闭吸附", "按住 Alt"}, {"取消拖动 / 返回", "Esc"}},
+			{{"选择区间", "R 后拖动  /  Shift + 拖动"}, {"分割选中内容", "Ctrl + B"}, {"设为开头 / 结尾", "I  /  O"}, {"添加字幕", "T"}, {"复制 / 粘贴", "Ctrl + C  /  Ctrl + V"}, {"删除选中内容", "Delete"}, {"撤销 / 重做", "Ctrl + Z  /  Ctrl + Y"}, {"缩放时间轴", "Ctrl + 滚轮"}, {"临时关闭吸附", "按住 Alt"}, {"取消拖动 / 返回", "Esc"}},
 			{{"添加视频", "Ctrl + O"}, {"保存草稿", "Ctrl + S"}, {"草稿另存为", "Ctrl + Shift + S"}, {"打开导出", "Ctrl + E"}, {"快速导出 GIF", "Ctrl + Shift + G"}},
 		} {
 			cutRule()
-			ui.Column().Style(st.Gap(6)).Children(func() {
+			ui.Column().Style(st.Gap(4)).Children(func() {
 				for _, row := range group {
 					ui.Row().Style(st.Height(16), st.Align(st.Center)).Children(func() {
 						ui.Text(row[0])

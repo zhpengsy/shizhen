@@ -84,7 +84,12 @@ func (t *Timeline) revise(change func(*Clip)) bool {
 	if !c.Valid() {
 		return false
 	}
-	return t.commit(next, next[:i].Duration()+c.Project(at-c.In))
+	begin := next[:i].Duration()
+	pos := begin + c.Project(at-c.In)
+	if prev := t.Clips[i].Len(); prev != c.Len() {
+		return t.ripple(next, pos, keep(0, begin, 0), span{begin, begin + prev, begin, c.Len()}, keep(begin+prev, t.Clips.Duration(), begin+c.Len()))
+	}
+	return t.commit(next, pos)
 }
 func (t *Timeline) SetSpeed(percent int) bool {
 	if percent == 100 {

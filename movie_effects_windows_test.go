@@ -186,6 +186,17 @@ func TestNativeProject(t *testing.T) {
 	captureWindow("editor-preview")
 	mygo.RunOnMain(m.toggleTheater)
 	captureWindow("editor-main")
+	mygo.RunOnMain(func() {
+		m.library.open.Set(true)
+		m.rangeTool()
+		m.strip.pointer(ui.PointerEvent{Kind: ui.PointerPress, X: m.strip.x(end / 5), Y: 62})
+		m.strip.pointer(ui.PointerEvent{Kind: ui.PointerRelease, X: m.strip.x(end * 3 / 5), Y: 62})
+		if !m.strip.marked.Peek() {
+			t.Error("missing range")
+		}
+	})
+	captureWindow("editor-range")
+	mygo.RunOnMain(func() { m.library.open.Set(false); m.strip.clearRange() })
 	for _, asGIF := range []bool{false, true} {
 		mygo.RunOnMain(m.openExport)
 		if !asGIF {

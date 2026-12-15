@@ -32,6 +32,15 @@ type movieFrame struct {
 }
 
 type movieStrip struct {
+	dropping            bool
+	dropAt              time.Duration
+	voices              map[string]movieWave
+	scanning            bool
+	height              *ui.Signal[float32]
+	limit               func() float32
+	oldHeight           float32
+	rangeMode, marked   *ui.Signal[bool]
+	lo, hi, anchorTime  time.Duration
 	m                   *movieEditor
 	surface             ui.Element
 	playhead            ui.Element
@@ -58,6 +67,9 @@ type movieStrip struct {
 
 func (s *movieStrip) init(m *movieEditor) {
 	s.m = m
+	s.voices = make(map[string]movieWave)
+	s.height = ui.NewSignal(float32(0))
+	s.rangeMode, s.marked = ui.NewSignal(false), ui.NewSignal(false)
 	s.zoom = 1
 	s.magnet = ui.NewSignal(true)
 	s.cache = make(map[movieFrame]*ui.Bitmap)
@@ -150,8 +162,14 @@ func (s *movieStrip) view() {
 	s.surface = ui.Box().Focusable().Label("剪辑时间轴").Style(st.Width(st.Fill), st.Height(func() float32 {
 		s.m.revision.Get()
 		return s.barY() + 17
-	}), st.Cursor(s.cursor.Get)).
-		Draw(s.draw).OnPointer(s.pointer).OnScroll(s.wheel).
+	}), st.Cursor(func() st.CursorShape {
+		if s.rangeMode.Get() {
+			return st.CursorCrosshair
+		}
+		return s.cursor.Get()
+	})).
+		OnDrop(s.mediaDrop).OnDragMove(s.mediaMove).OnDragOver(s.mediaOver).
+		Draw(s.draw).OnPointer(s.pointer).OnScroll(s.wheel).OnMenuPress(s.menuPress).PopoverMenu(s.menu).
 		OnPointerMove(func(x, y float32) {
 			if s.drag != "" {
 				return
@@ -210,8 +228,8 @@ func (s *movieStrip) wheel(ev ui.ScrollEvent) bool {
 	dx, dy := ev.Distance()
 	if ev.Mods&ui.Ctrl != 0 {
 		s.resize(pick(dy > 0, float32(.8), float32(1.25)), ev.X)
-	} else if len(s.lanes) > maxLanes && ev.Y >= laneTop && dy != 0 && s.drag == "" {
-		s.first = max(0, min(s.first+pick(dy > 0, 1, -1), len(s.lanes)-maxLanes))
+	} else if len(s.lanes) > s.rows() && ev.Y >= s.laneStart() && dy != 0 && s.drag == "" {
+		s.first = max(0, min(s.firstLane()+pick(dy > 0, 1, -1), len(s.lanes)-s.rows()))
 		s.repaint()
 	} else {
 		s.scroll(s.offset + dx + dy)
@@ -228,7 +246,7 @@ func (s *movieStrip) videoSelected() bool {
 func (s *movieStrip) edge(x, y float32) string {
 	t := &s.m.project
 	i := t.Selected()
-	if i < 0 || y < stripTop || y > stripTop+stripHeight || !s.videoSelected() {
+	if i < 0 || y < stripTop || y > stripTop+s.videoHeight() || !s.videoSelected() {
 		return ""
 	}
 	begin := t.Clips[:i].Duration()
@@ -256,12 +274,25 @@ func (s *movieStrip) pointer(ev ui.PointerEvent) {
 	}
 	if ev.Kind == ui.PointerPress {
 		s.surface.Focus()
+		if (s.rangeMode.Peek() || ev.Mods&ui.Shift != 0) && ev.X >= stripEdge-3 && ev.X <= s.width-stripRight+3 && ev.Y < s.barY()-6 {
+			m.pause()
+			m.commitCaption(true)
+			m.switchTab("片段")
+			m.notice.Set("")
+			s.originalHead, s.oldOffset = m.project.At, s.offset
+			s.drag = "range"
+			s.anchorTime = s.at(ev.X)
+			s.rangeMode.Set(true)
+			s.selectRange(ev)
+			return
+		}
+		s.clearRange()
 		if ev.X < stripEdge-2 {
-			if ev.Y >= stripTop && ev.Y < laneTop {
+			if ev.Y >= stripTop && ev.Y < s.laneStart() {
 				m.switchTab("片段")
-			} else if ev.Y >= laneTop {
-				row := int((ev.Y-laneTop)/laneHeight) + s.first
-				if row < len(s.lanes) && row < s.first+maxLanes {
+			} else if ev.Y >= s.laneStart() {
+				row := int((ev.Y-s.laneStart())/laneHeight) + s.firstLane()
+				if row < len(s.lanes) && row < s.firstLane()+s.rows() {
 					m.pause()
 					s.selectLane(row)
 				}
@@ -296,11 +327,14 @@ func (s *movieStrip) pointer(ev ui.PointerEvent) {
 		if s.drag == "" {
 			s.drag = "seek"
 		}
-		if ev.Y >= stripTop && ev.Y < laneTop && s.drag != "scroll" && m.tab.Peek() != "转场" {
+		if ev.Y >= stripTop && ev.Y < s.laneStart() && s.drag != "scroll" && m.tab.Peek() != "转场" {
 			m.switchTab("片段")
 		}
 	}
 	switch s.drag {
+	case "range":
+		s.selectRange(ev)
+		return
 	case "lane":
 		s.dragLane(ev)
 	case "reorder":
@@ -412,9 +446,12 @@ func (s *movieStrip) draw(p *ui.Painter, r ui.Rect) {
 		p.Fill(box(r.X+x, r.Y+29-h, 1, h), cutLine, 0)
 	}
 	var needed []movieFrame
+	var voiceRequest string
+	visible := make(map[string]bool)
 	var start time.Duration
 	selected := t.Selected()
 	videoSelected := s.videoSelected()
+	stripHeight := s.videoHeight()
 	label(p, box(r.X, r.Y+stripTop, stripEdge, stripHeight), "视频", 12, pick(videoSelected, cutBright, cutDim), true)
 	p.Clip(box(r.X+stripEdge-1, r.Y+stripTop-1, s.span()+2, stripHeight+2), 6, func() {
 		for i, c := range t.Clips {
@@ -433,6 +470,21 @@ func (s *movieStrip) draw(p *ui.Painter, r ui.Rect) {
 			}
 			p.Clip(b, 5, func() {
 				p.Fill(b, cutTile, 0)
+				thumbHeight := stripHeight - 21
+				if s.m.win != nil {
+					visible[c.Path] = true
+					w, loaded := s.voices[c.Path]
+					if !loaded && voiceRequest == "" {
+						voiceRequest = c.Path
+					}
+					if len(w.peaks) > 0 {
+						h := clamp(stripHeight*.27, 14, 52)
+						thumbHeight -= h
+						area := box(b.X, b.Y+b.H-h, b.W, h)
+						p.Fill(area, st.Hex("#172d47"), 0)
+						s.paintWave(p, r, area, w, c.In, c.Rate(), pick(c.Volume > 0, cutBright, st.Hex("#637288")))
+					}
+				}
 				// Tile in source time. Panning reuses the same timestamps.
 				const tile = 94
 				for n := max(0, int((stripEdge-l)/tile)); ; n++ {
@@ -451,7 +503,7 @@ func (s *movieStrip) draw(p *ui.Painter, r ui.Rect) {
 					}
 					if bmp, ok := s.cache[k]; ok {
 						if bmp != nil {
-							p.Image(bmp, box(r.X+x, b.Y+21, tile, stripHeight-21), ui.Cover)
+							p.Image(bmp, box(r.X+x, b.Y+21, tile, thumbHeight), ui.Cover)
 						}
 					} else if len(needed) < 6 && !s.loading && s.m.win != nil && !slices.Contains(needed, k) {
 						needed = append(needed, k)
@@ -508,6 +560,7 @@ func (s *movieStrip) draw(p *ui.Painter, r ui.Rect) {
 		}
 	})
 	s.request(needed)
+	s.requestVoice(visible, voiceRequest)
 	s.drawLanes(p, r)
 	p.Fill(box(r.X+stripEdge, r.Y+s.barY(), s.span(), 5), cutTile, 3)
 	p.Fill(box(r.X+stripEdge+s.offset/s.zoom, r.Y+s.barY(), s.span()/s.zoom, 5), pick(s.zoom > 1, cutDim, cutLine), 3)
@@ -535,5 +588,7 @@ func (s *movieStrip) drawHead(p *ui.Painter, r ui.Rect) {
 			label(p, b, movieTime(pick(editing, s.cut, t.At)), 12, white, true)
 		}
 	}
+	s.drawInsertion(p, r)
+	s.drawRange(p, r)
 	s.drawGuide(p, r)
 }

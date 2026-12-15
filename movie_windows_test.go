@@ -131,6 +131,7 @@ func TestNativeMovie(t *testing.T) {
 		capture("")
 		until("filmstrip", func() bool { return len(m.strip.cache) > 0 && !m.strip.loading })
 	}
+	until("original audio waveform", func() bool { return !m.strip.scanning && len(m.strip.voices[src].peaks) > 0 })
 	capture("video-editor")
 	mygo.RunOnMain(func() {
 		strip := &m.strip

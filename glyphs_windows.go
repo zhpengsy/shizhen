@@ -2,6 +2,9 @@ package main
 
 // Vector paths shared by the dashboard, the picker and the floating controls.
 var glyphs = map[string]string{
+	"library":     `<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>`,
+	"link":        `<path d="M10 14a5 5 0 0 0 7 .1l3-3a5 5 0 0 0-7-7L11 6m2 12-2 2a5 5 0 0 1-7-7l3-3a5 5 0 0 1 7 0"/>`,
+	"range":       `<path d="M7 3H4v18h3M17 3h3v18h-3M8 7h8v10H8z"/>`,
 	"layers":      `<path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/>`,
 	"transition":  `<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 5 9 7-9 7m18-14-9 7 9 7"/>`,
 	"expand":      `<path d="M3 9V4h6m6 0h6v5m0 6v5h-6m-6 0H3v-5"/>`,
