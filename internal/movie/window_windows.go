@@ -60,6 +60,7 @@ type movieEditor struct {
 	backedUp, noRecovery                *ui.Signal[bool]
 	cleanExit                           bool
 	library                             movieLibrary
+	asr                                 captionSession
 	clipboard                           movieClipboard
 	link                                *ui.Signal[bool]
 	lastVolume                          map[string]int
@@ -110,6 +111,7 @@ func newMovieEditor(folder string) *movieEditor {
 	m.lastVolume = make(map[string]int)
 	m.backedUp, m.noRecovery = ui.NewSignal(false), ui.NewSignal(false)
 	m.library.init()
+	m.asr.init()
 	m.strip.init(m)
 	m.tab, m.caption = ui.NewSignal("片段"), ui.NewSignal("")
 	m.textRevision = ui.NewSignal(0)
@@ -133,6 +135,11 @@ func (m *movieEditor) openWindow() {
 }
 
 func (m *movieEditor) beforeClose(e *mygo.CloseEvent) {
+	if m.asr.cancel != nil {
+		e.PreventDefault()
+		m.asr.stop()
+		return
+	}
 	if m.cancel != nil {
 		e.PreventDefault()
 		m.notice.Set("正在导出，请先取消导出或等待完成")
@@ -168,6 +175,7 @@ func (m *movieEditor) beforeClose(e *mygo.CloseEvent) {
 
 func (m *movieEditor) close() {
 	m.closed = true
+	m.asr.stop()
 	if m.recovery != nil {
 		m.recovery.release(m.cleanExit && len(m.project.Clips) > 0)
 	}

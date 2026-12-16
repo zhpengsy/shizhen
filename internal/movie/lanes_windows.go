@@ -31,6 +31,18 @@ type laneDrag struct {
 	start, end, offset time.Duration
 }
 
+func (m *movieEditor) orderedItems(kind string) []int {
+	t := &m.project
+	var indexes []int
+	for k, item := range t.Items {
+		if item.Kind == kind {
+			indexes = append(indexes, k)
+		}
+	}
+	slices.SortStableFunc(indexes, func(a, b int) int { return cmp.Compare(t.Items[a].Start, t.Items[b].Start) })
+	return indexes
+}
+
 // Overlapping objects of the same kind occupy separate rows. The order of
 // the project slice (and therefore the stacking order) stays unchanged.
 func (s *movieStrip) rebuild() {
@@ -38,15 +50,8 @@ func (s *movieStrip) rebuild() {
 	s.total = t.Clips.Duration()
 	s.lanes = nil
 	for _, kind := range []string{"text", "image"} {
-		var indexes []int
-		for k, item := range t.Items {
-			if item.Kind == kind {
-				indexes = append(indexes, k)
-			}
-		}
-		slices.SortStableFunc(indexes, func(a, b int) int { return cmp.Compare(t.Items[a].Start, t.Items[b].Start) })
 		first := len(s.lanes)
-		for _, k := range indexes {
+		for _, k := range s.m.orderedItems(kind) {
 			n := first
 			for ; n < len(s.lanes); n++ {
 				keys := s.lanes[n].keys

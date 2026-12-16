@@ -3,6 +3,12 @@ MIT License
 
 Copyright (c) 2026 MyGo contributors
 
+The same MIT license below also covers the following optional downloads.
+whisper.cpp and ggml (https://github.com/ggml-org/whisper.cpp)
+Copyright (c) 2023-2026 The ggml authors
+Whisper model weights (https://github.com/openai/whisper)
+Copyright (c) 2022 OpenAI
+
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights

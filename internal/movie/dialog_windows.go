@@ -17,7 +17,7 @@ import (
 // A drop either adds all selected videos, or a single timed asset. Check
 // every path before starting so a mixed drop can't append a partial batch.
 func (m *movieEditor) dropFiles(paths []string) {
-	if len(paths) == 0 || m.busy.Peek() != "" || m.closed || m.strip.drag != "" || m.canvas.drag != "" || m.exportOpen.Peek() || m.help.Peek() {
+	if len(paths) == 0 || m.busy.Peek() != "" || m.closed || m.strip.drag != "" || m.canvas.drag != "" || m.exportOpen.Peek() || m.help.Peek() || m.asr.open.Peek() {
 		return
 	}
 	video := true

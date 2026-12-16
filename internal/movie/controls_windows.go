@@ -68,6 +68,16 @@ func (m *movieEditor) itemPanel(k int, x edit.Item) {
 			next.Outline, next.Plain = i == 1, i != 0
 			m.updateItem(k, next)
 		})
+		ui.Row().Style(st.Gap(4)).Children(func() {
+			cutButton("captions", "字幕列表", "按时间查看和校对字幕", m.showCaptions).Style(st.Background(cutTile), st.Grow(1))
+			cutButton("", "统一样式", "将字体、颜色和样式应用到全部时间轴字幕", func() {
+				m.commitCaption(false)
+				if m.project.CopyCaptionStyle(k) {
+					m.changed()
+					m.notice.Set("已统一时间轴字幕的字体、颜色和样式")
+				}
+			}).Style(st.Background(cutTile), st.Grow(1))
+		})
 	} else {
 		ui.Text(filepath.Base(x.Value)).Style(st.SingleLine(true), st.TextColor(cutDim)).Tooltip(x.Value)
 	}

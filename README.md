@@ -1,4 +1,4 @@
-# 拾帧 2.11.1 · Windows 原生版
+# 拾帧 2.12.0 · Windows 原生版
 
 Windows 11 x64 截图、录屏和视频剪辑工具，使用 [MyGo](https://mygo.run/zh/docs) 和 Go 编写。双击 `dist\拾帧-原生版.exe` 即可运行。主窗口、截图编辑器、录制控制条、媒体预览和剪辑窗口都使用 MyGo 原生 UI。程序不加载 WebView2，不需要安装 Go、Node.js 或 FFmpeg。
 
@@ -106,6 +106,31 @@ MP4 和 GIF 开始录制前会检查保存位置的剩余空间。录制和暂�
 | 存草稿 | `Ctrl + S` 保存为 `.sze`，已打开的草稿会原地更新。`Ctrl + Shift + S` 另存一份 |
 | 打开导出设置 | 点右上角“导出”或按 `Ctrl + E`，选择 MP4 或 GIF，完成后点“打开位置” |
 | 快速导出 GIF | `Ctrl + Shift + G` 直接导出橙色选区，没有选区时导出全片。默认 10 FPS，无声循环，最长边默认不超过 960 像素 |
+
+### 自动识别字幕
+
+1. 打开带讲解的 MP4，点顶部 **识别字幕**。窄窗口下按钮显示为 **识别**。只想处理一段时，先按住 `Shift` 在时间轴拖出区间。
+2. 选 **中文**、**英语** 或 **自动检测**。首次使用时，窗口会列出缺少的文件。点 **下载并识别** 后才下载。文件齐全时直接点 **开始识别**，可以断网使用。
+3. 识别完成后，右侧显示带时间的字幕列表。点击一句定位画面，改字后按回车。用 **上一句** 和 **下一句** 连续校对。点 **统一样式** 把当前字幕的字体、颜色和底色或描边应用到全部时间轴字幕。
+4. 字幕会出现在紫色轨道上。默认保留已有字幕。重复识别时可以选 **替换识别范围内的字幕**，区间外的部分会保留。取消或失败时不改动旧字幕，完成后按一次 `Ctrl + Z` 能撤销本批结果。
+
+识别使用剪辑后的原声，保留剪切和变速后的时间，跳过静音片段和后加的背景音乐。录制教程时记得开启麦克风。人名、术语和同音字需要校对。MP4 和 GIF 成片会显示字幕，保存草稿后可继续编辑。
+
+已有字幕文件时，点 **识别字幕 → 导入 SRT**，按文件里的时间追加到整个项目，超出片尾的部分会截短或跳过。进入 **字幕列表 → 导出 SRT** 保存独立字幕文件。导入导出无需语音模型，使用 UTF-8 编码，保留时间和文字。多行字幕合并成一行，每条最多 256 字。字幕和图片合计最多 4096 条。
+
+### 管理语音模型
+
+在主界面点 **设置 → 语音模型**。程序包不含识别引擎和模型，托盘常驻时不加载它们。自动字幕需要一个共用引擎和下表中的任意一个模型。默认优先使用轻量版，只有标准版时直接使用标准版。
+
+| 组件 | 下载量 | 适用场景 |
+| --- | ---: | --- |
+| [whisper.cpp 1.8.4 Windows x64](https://github.com/ggml-org/whisper.cpp/releases/download/v1.8.4/whisper-bin-x64.zip) | 4.1 MB | 两种模型共用的本地 CPU 识别引擎 |
+| [轻量版 Base](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin) | 59.7 MB | 日常讲解，优先考虑速度和内存 |
+| [标准版 Small](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin) | 190.1 MB | 需要更高准确度时尝试，运行更慢 |
+
+可以逐项下载、取消、删除或打开目录。下载不便时，点外链按钮或上表链接，在能联网的电脑上下载 ZIP 和对应的 BIN，保持原文件不解压，回到设置页逐项点 **导入**。拾帧会校验文件。删除组件不影响已保存的字幕和草稿。
+
+下载地址只用于获取组件。识别时音视频留在本机，临时音频和识别结果在任务结束时清理。组件保存在当前 Windows 用户的 `%LOCALAPPDATA%\拾帧\Speech`，多个剪辑窗口共用。同一时间只能有一个窗口安装、删除或识别。另一窗口完成操作后，点 **刷新** 或重新打开识别窗口。
 
 ### 时间轴、字幕和音乐
 
@@ -252,6 +277,7 @@ go build -tags mygo_nowebview -trimpath -ldflags "-s -w -H=windowsgui" -o ".\dis
 | [internal/desktop](internal/desktop/) · [internal/picker](internal/picker/) | 多屏坐标、窗口识别、录制边框、截图选区、标注和工具栏 |
 | [internal/pin](internal/pin/) · [internal/ocr](internal/ocr/) | 桌面贴图、识别进程通信和选字面板 |
 | [internal/movie](internal/movie/) · [internal/editor](internal/editor/) | 剪辑窗口、预览和草稿，以及独立的时间轴、图层、联动、撤销和输出参数模型 |
+| [internal/speech](internal/speech/) | 按需下载与校验、离线语音识别、字幕文件读写 |
 | [internal/capture](internal/capture/) | GDI 取帧、滚动拼接、Windows OCR、录制与剪辑导出。使用 Media Foundation 和 [MyGo 音频采集](https://mygo.run/zh/docs/plugins/audiocapture)。编码器接口与 NV12 转换部分改编自 MyGo 的 `plugins/render` |
 | [internal/media](internal/media/) · [internal/widget](internal/widget/) | 文件发布、图像读写、GIF 预览、剪贴板、原生控件和分块绘制 |
 | [assets](assets/) · [cmd/resource](cmd/resource/) · [internal/release](internal/release/) | 内嵌资源、应用图标、Windows 清单和版本号 |

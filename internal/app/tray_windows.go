@@ -262,6 +262,9 @@ func (s *Studio) beforeQuit(e *mygo.QuitEvent) {
 }
 
 func (s *Studio) cleanup(_ *mygo.QuitEvent) {
+	if s.desk.models.cancel != nil {
+		s.desk.models.cancel()
+	}
 	if s.idleTimer != nil {
 		s.idleTimer.Stop()
 	}

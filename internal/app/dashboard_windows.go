@@ -40,6 +40,7 @@ type dashboard struct {
 	file          *ui.Signal[media.Item]
 	backPage      string
 	login         bool
+	models        modelManager
 }
 
 func newDashboard(s *Studio) *dashboard {
@@ -100,7 +101,7 @@ func (d *dashboard) back() {
 		if d.s.active() == nil {
 			d.loadGallery()
 		}
-	case "shortcut", "license":
+	case "shortcut", "license", "speech":
 		d.goPage("settings")
 	case "history", "settings":
 		d.open(false)
@@ -162,6 +163,8 @@ func (d *dashboard) view() {
 				d.home()
 			case "settings":
 				d.settingsView()
+			case "speech":
+				d.modelSettings()
 			case "shortcut":
 				d.keyView()
 			case "license":
@@ -211,11 +214,15 @@ func (d *dashboard) header(page string) {
 				}
 			})
 		} else if page != "home" {
-			title := map[string]string{"settings": "设置", "license": "开源许可", "shortcut": "自定义快捷键", "history": "最近文件"}[page]
+			title := map[string]string{"settings": "设置", "license": "开源许可", "shortcut": "自定义快捷键", "history": "最近文件", "speech": "语音模型"}[page]
 			ui.Text(title).Style(st.FontWeight(st.Bold), st.FontSize(18))
 		}
 		ui.Row().Style(st.Width(0), st.Grow(1), st.Align(st.Center), st.Height(st.Fill), st.Gap(4)).Children(func() {
 			ui.Box().DragWindow().Style(st.Grow(1), st.Height(st.Fill))
+			if page == "settings" {
+				widget.ActionButton("语音模型", "captions", false, func() { d.goPage("speech") })
+				ui.Box().Style(st.Size(1, 18), st.Background(widget.Stroke))
+			}
 			if page == "home" {
 				widget.ClickRow("打开目录", func() { d.check(d.s.OpenFolder()) }).Style(st.Height(32), st.Padding(0, 9, 0, 9)).Children(func() {
 					widget.Glyph("folder", 17, widget.Muted)

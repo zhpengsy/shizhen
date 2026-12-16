@@ -7,6 +7,10 @@ import (
 	"time"
 )
 
+// Enough for several hours of spoken captions. The draft size limit also
+// applies to unusually long text or paths.
+const MaxItems = 4096
+
 // Item is anchored to project time. Space is the canvas on which it was
 // placed, so a later crop, a different clip or a smaller export is safe.
 type Item struct {
@@ -45,7 +49,7 @@ func (t *Timeline) SetItem(index int, item *Item) bool {
 		return false
 	}
 	switch {
-	case index == -1 && item != nil && len(p.Items) < 1024:
+	case index == -1 && item != nil && len(p.Items) < MaxItems:
 		p.Items = append(slices.Clone(p.Items), *item)
 	case index < 0 || index >= len(p.Items):
 		return false
@@ -60,7 +64,7 @@ func (t *Timeline) SetItem(index int, item *Item) bool {
 
 func (t *Timeline) SplitItem(index int) bool {
 	p := t.state
-	if index < 0 || index >= len(p.Items) || len(p.Items) >= 1024 {
+	if index < 0 || index >= len(p.Items) || len(p.Items) >= MaxItems {
 		return false
 	}
 	a, b := p.Items[index], p.Items[index]

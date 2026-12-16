@@ -19,6 +19,7 @@
 | 识别文字、贴图 | [识别与贴图](docs/plan/截图录屏与文件.md#识别与贴图) | [文字面板](internal/ocr/panel_windows.go) · [贴图](internal/pin/window_windows.go) | 只复制所选文字，贴图缩放不改变原图 |
 | 录制区域、红框、暂停、音频、GIF | [录制流程](docs/plan/截图录屏与文件.md#录制流程) | [会话](internal/app/session_windows.go) · [边框](internal/desktop/border_windows.go) · [录制](internal/capture/record_windows.go) | 停止要等文件写完，GIF 无声 |
 | 剪辑布局、预览、素材、右键、波形 | [剪辑操作地图](docs/plan/视频剪辑.md#操作与入口) | [工作区](internal/movie/workspace_windows.go) · [预览与属性](internal/movie/view_windows.go) · [时间轴](internal/movie/strip_windows.go) | 小窗口面板互斥、字幕输入焦点、时间轴缩放、预览定位 |
+| 自动字幕、语音模型、SRT | [自动字幕](docs/plan/视频剪辑.md#自动字幕) | [识别窗口](internal/movie/speech_windows.go) · [模型设置](internal/app/models_windows.go) · [本机识别](internal/speech/recognize_windows.go) | 首次下载、离线校验、取消、静音、区间替换、整批撤销 |
 | 区间删除、变速、联动、撤销 | [时间与轨道](docs/arch/视频剪辑架构.md#时间与轨道) | [联动算法](internal/editor/ripple.go) · [界面操作](internal/movie/edit_windows.go) | 跨片段、带动效的图层、独立配乐 |
 | 区间预览、只导出一段 | [导出分流](docs/arch/视频剪辑架构.md#导出分流) | [播放](internal/movie/player_windows.go) · [导出对话框](internal/movie/dialog_windows.go) · [合成](internal/capture/render_windows.go) | 动效、配乐和淡入淡出从区间起点续接 |
 | 草稿恢复、导出和音画不同步 | [草稿与恢复](docs/tables/本地数据索引.md#草稿与恢复) · [导出分流](docs/arch/视频剪辑架构.md#导出分流) | [恢复](internal/movie/recovery_windows.go) · [合成](internal/capture/render_windows.go) | 旧草稿、取消导出、原素材不改写 |

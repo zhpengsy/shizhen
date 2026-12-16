@@ -3,6 +3,7 @@ package movie
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -104,6 +105,15 @@ func (m *movieEditor) properties() {
 					widget.Spacer()
 					cutButton("left", "", "上一段", func() { m.selectClip(i - 1) }).Disabled(i == 0)
 					cutButton("right", "", "下一段", func() { m.selectClip(i + 1) }).Disabled(i+1 == len(m.project.Clips))
+				} else if k := m.canvas.item.Get(); tab == "画面" && icon == "text" && k >= 0 {
+					keys := m.orderedItems("text")
+					index := slices.Index(keys, k)
+					widget.Spacer()
+					if index >= 0 && len(keys) > 1 {
+						ui.Text(fmt.Sprintf("%d / %d", index+1, len(keys))).Style(st.TextColor(cutDim), st.FontSize(12))
+						cutButton("left", "", "上一句", func() { m.editCaption(keys[index-1]) }).Disabled(index == 0)
+						cutButton("right", "", "下一句", func() { m.editCaption(keys[index+1]) }).Disabled(index+1 == len(keys))
+					}
 				} else {
 					widget.Spacer()
 				}
@@ -120,7 +130,17 @@ func (m *movieEditor) properties() {
 		}
 		ui.DynamicOn(func() panelKey {
 			return panelKey{m.tab.Get(), m.canvas.mode.Get(), m.canvas.item.Get(), m.canvas.selected.Get()}
-		}, func(_ panelKey) {
+		}, func(key panelKey) {
+			if key.tab == "字幕列表" {
+				// Give the virtual list a bounded viewport, even on a long recording.
+				ui.Column().Label("属性设置").Style(st.Height(0), st.Grow(1), st.Padding(8, 10, 8, 10), st.Gap(6)).Children(func() {
+					ui.Dynamic(func() {
+						m.revision.Get()
+						m.captionList()
+					})
+				})
+				return
+			}
 			ui.Column().Label("属性设置").Style(st.Height(0), st.Grow(1), st.Overflow(st.Scroll), st.Padding(10, 14, 10, 14), st.Gap(func() float32 {
 				m.revision.Get()
 				return widget.Clamp((size.Get().Height-500-(m.strip.barY()-stripScroll))/16, 6, 14)

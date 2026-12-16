@@ -37,6 +37,7 @@ func (m *movieEditor) view() {
 		m.status()
 		m.exportDialog()
 		m.shortcutDialog()
+		m.speechDialog()
 	})
 }
 
@@ -101,6 +102,8 @@ func (m *movieEditor) header() {
 func (m *movieEditor) currentTool() (icon, title string) {
 	m.revision.Get()
 	switch m.tab.Get() {
+	case "字幕列表":
+		return "captions", "字幕列表"
 	case "配乐":
 		return "music", "配乐"
 	case "转场":
@@ -144,6 +147,9 @@ func (m *movieEditor) toggleInspector() {
 
 func (m *movieEditor) creationTools() {
 	size := ui.Current().Size()
+	toggle := func(icon, title, tip string, on func() bool, click func()) ui.Element {
+		return cutToggle(icon, title, tip, on, click).Style(st.Padding(0, 6, 0, 6))
+	}
 	m.library.narrow = func() bool { return size.Get().Width < twoPanelWidth }
 	ui.Watch(m.library.narrow, func(narrow, _ bool) {
 		if narrow && m.typing {
@@ -155,7 +161,7 @@ func (m *movieEditor) creationTools() {
 		ui.Row().Style(st.Height(45), st.Background(cutPanel), st.Gap(func() float32 {
 			return widget.Clamp((size.Get().Width-824)/45, 0, 9)
 		}), st.Padding(0, editorGutter, 0, editorGutter), st.Align(st.Center)).Children(func() {
-			cutToggle("library", "素材库", "展开或收起项目素材", m.library.open.Get, func() {
+			toggle("library", "素材库", "展开或收起项目素材", m.library.open.Get, func() {
 				if m.library.narrow() && !m.library.open.Peek() {
 					m.commitCaption(true)
 					m.canvas.surface.Focus()
@@ -173,16 +179,23 @@ func (m *movieEditor) creationTools() {
 				{"mosaic", "马赛克", "框选需要遮挡的区域"},
 				{"layers", "图层", "查看字幕、图片和当前片段的马赛克"},
 			} {
+				if tool.icon == "image" {
+					ui.DynamicOn(func() bool { return size.Get().Width < 860 }, func(compact bool) {
+						toggle("captions", widget.Pick(compact, "识别", "识别字幕"), "识别字幕、校对和导入导出 SRT", func() bool {
+							return m.tab.Get() == "字幕列表"
+						}, m.openSpeech).Label("识别字幕").Disabled(m.unavailable)
+					})
+				}
 				if tool.icon == "crop" {
 					cutDivider()
 				}
-				cutToggle(tool.icon, tool.name, tool.tip, func() bool {
+				toggle(tool.icon, tool.name, tool.tip, func() bool {
 					icon, _ := m.currentTool()
 					return icon == tool.icon
 				}, func() { m.tool(tool.icon) }).Disabled(m.unavailable)
 			}
 			widget.Spacer()
-			cutToggle("properties", "属性", "展开或收起右侧属性", m.inspectorVisible, m.toggleInspector)
+			toggle("properties", "属性", "展开或收起右侧属性", m.inspectorVisible, m.toggleInspector)
 		})
 	})
 }

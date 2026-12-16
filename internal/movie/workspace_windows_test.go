@@ -122,7 +122,7 @@ func TestMovieWorkspace(t *testing.T) {
 		v.Resize(float32(size.X), float32(size.Y))
 		v.Frame()
 		last := float32(0)
-		for _, name := range []string{"素材库", "添加视频", "字幕", "图片", "配乐", "转场", "裁剪", "马赛克", "图层", "属性"} {
+		for _, name := range []string{"素材库", "添加视频", "字幕", "识别字幕", "图片", "配乐", "转场", "裁剪", "马赛克", "图层", "属性"} {
 			r := find(name)
 			if r.X < last || r.X+r.W > float32(size.X) || r.Y+r.H > find("视频预览").Y || r.H < 30 {
 				t.Fatal("tool overlaps", size, name, r)

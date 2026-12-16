@@ -106,7 +106,7 @@ func (t *Timeline) ripple(next Track, at time.Duration, spans ...span) bool {
 			items = append(items, v)
 		}
 	}
-	if len(items) > 1024 {
+	if len(items) > MaxItems {
 		return false
 	}
 	p.Items = items

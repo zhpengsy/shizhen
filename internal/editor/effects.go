@@ -160,7 +160,7 @@ func (t *Timeline) Restore(p Project) bool {
 	return true
 }
 func (p Project) Valid() bool {
-	if len(p.Clips) == 0 || !p.Output.Valid() || len(p.Items) > 1024 {
+	if len(p.Clips) == 0 || !p.Output.Valid() || len(p.Items) > MaxItems {
 		return false
 	}
 	for _, c := range p.Clips {
