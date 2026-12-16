@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 84">
+  <defs>
+    <linearGradient id="day" x2=".2" y2="1">
+      <stop stop-color="#73baff"/><stop offset=".5" stop-color="#caedff"/><stop offset=".75" stop-color="#fff4c3"/>
+    </linearGradient>
+    <linearGradient id="night" x2="0" y2="1">
+      <stop stop-color="#152253"/><stop offset=".46" stop-color="#5359b7"/><stop offset=".72" stop-color="#b18cf9"/>
+    </linearGradient>
+  </defs>
+  <rect width="140" height="84" rx="12" fill="url(#day)"/>
+  <circle cx="32" cy="21" r="11" fill="#fff7ce"/>
+  <path d="M5 28q3-4 9-4a9 9 0 0 1 16-2q8-2 11 4l10 2Z" fill="#fff" opacity=".78"/>
+  <path d="M0 42 19 31 37 44 58 22 87 48V61H0Z" fill="#86bcff"/>
+  <path d="M40 41 58 22 74 37 61 32 57 35 53 31Z" fill="#f3faff"/>
+  <path d="M0 32 42 55 60 45 83 57V73H0Z" fill="#548ffc"/>
+  <path d="M0 56H80V84H12Q0 84 0 72Z" fill="#60bcff"/>
+  <path d="M0 43Q17 49 27 59L56 69 0 74Z" fill="#3063da"/>
+  <path d="M0 56Q17 64 23 69L70 84H12Q0 84 0 72Z" fill="#254fb0"/>
+  <path d="M82 0H128Q140 0 140 12V72Q140 84 128 84H58Z" fill="url(#night)"/>
+  <path d="M105 10A13 13 0 1 0 117 29 14 14 0 0 1 105 10Z" fill="#fff5d7"/>
+  <path d="M86 14h4m-2-2v4m30 2h5m-2.5-2.5v5m-43 8h4m-2-2v4" stroke="#edfaff" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M90 28h.1m23-18h.1m14 18h.1" stroke="#b4dbff" stroke-width="2.7" stroke-linecap="round"/>
+  <path d="M72 35 80 43 90 39 105 48 124 31 140 43V62H64Z" fill="#635dcc"/>
+  <path d="M68 49 83 57 114 42 120 45 140 33V69H62Z" fill="#3c419d"/>
+  <path d="M66 56H140V72Q140 84 128 84H58Z" fill="#5652bf"/>
+  <path d="M72 60h32m-22 5h25m-38 5h17m-21 7h12" stroke="#b2a6ff" stroke-width="2" stroke-linecap="round"/>
+  <path d="M140 48 125 56 113 67 140 62Z" fill="#27347d"/>
+  <path d="M140 61 123 72 81 84H128Q140 84 140 72Z" fill="#131f50"/>
+  <path d="M82 0 58 84" stroke="#fff" stroke-width="2"/>
+</svg>

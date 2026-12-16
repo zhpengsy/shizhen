@@ -155,7 +155,9 @@ func (d *dashboard) save(o Options) {
 
 func (d *dashboard) view() {
 	ui.Shortcut(0, ui.KeyEscape, d.back)
-	ui.Column().Style(st.Size(st.Fill), st.Background(widget.Surface), st.TextColor(widget.Ink), st.FontSize(14)).Children(func() {
+	ui.Column().Style(st.Size(st.Fill), st.Background(func() st.Color {
+		return widget.Pick(settingsTitles[d.page.Get()] != "", settingsBackground, widget.Surface)
+	}), st.TextColor(widget.Ink), st.FontSize(14)).Children(func() {
 		ui.DynamicOn(d.page.Get, func(page string) {
 			if page == "sleep" {
 				return
@@ -171,8 +173,10 @@ func (d *dashboard) view() {
 			case "shortcut":
 				d.keyView()
 			case "license":
-				ui.ScrollView().Style(st.Grow(1), st.Padding(12, 30, 24, 30)).Children(func() {
-					ui.Text(d.s.Notices()).Style(st.FontSize(13), st.TextColor(widget.Muted))
+				settingsScroll(func() {
+					settingsCard(ui.Column()).Style(st.NoShrink(true), st.Padding(20)).Children(func() {
+						ui.Text(d.s.Notices()).Style(st.FontSize(13), st.TextColor(widget.Ink))
+					})
 				})
 			case "history":
 				ui.Column().Style(st.Grow(1), st.Padding(10, 28, 20, 28), st.Gap(12)).Children(func() { d.gallery(true) })
@@ -190,7 +194,12 @@ func (d *dashboard) view() {
 
 func (d *dashboard) header(page string) {
 	w := d.s.main
-	ui.Row().Style(st.Height(widget.Pick(page == "home", homeHeader, 67)), st.Align(st.Center), st.Padding(0, 12, 0, 10), st.Gap(5)).Children(func() {
+	settingsTitle := settingsTitles[page]
+	height := widget.Pick(page == "home", homeHeader, 67)
+	if settingsTitle != "" {
+		height = settingsHeader
+	}
+	ui.Row().Style(st.Height(height), st.NoShrink(true), st.Align(st.Center), st.Padding(0, 12, 0, 10), st.Gap(5)).Children(func() {
 		leading := ui.Row().Style(st.Grow(1), st.Width(0), st.Align(st.Center), st.Height(st.Fill), st.Gap(10))
 		if page == "home" {
 			leading.DragWindow().Style(st.Padding(0, 0, 0, 14))
@@ -199,6 +208,11 @@ func (d *dashboard) header(page string) {
 			if page == "home" {
 				ui.Image(widget.Logo()).Style(st.Size(30))
 				ui.Text(appName).Style(st.FontWeight(st.Bold), st.FontSize(21))
+			} else if settingsTitle != "" {
+				widget.ClickRow("返回", d.back).Tooltip("返回  Esc").Style(st.Size(34), st.Margin(0, 0, 0, 5),
+					st.Hover(st.Background(widget.Pale))).Children(func() { widget.Glyph("back", 20, widget.Ink) })
+				ui.Text(settingsTitle).DragWindow().Style(st.FontWeight(st.Bold), st.FontSize(21))
+				ui.Box().DragWindow().Style(st.Grow(1), st.Height(st.Fill))
 			} else {
 				widget.ClickRow("返回", d.back).Tooltip("返回  Esc").Style(st.Height(34), st.Padding(0, 10, 0, 10)).Children(func() {
 					widget.Glyph("left", 17, widget.Link)
@@ -216,16 +230,11 @@ func (d *dashboard) header(page string) {
 					d.photo.controls()
 				}
 			})
-		} else if page != "home" {
-			title := map[string]string{"settings": "设置", "license": "开源许可", "shortcut": "自定义快捷键", "history": "最近文件", "speech": "语音模型"}[page]
-			ui.Text(title).Style(st.FontWeight(st.Bold), st.FontSize(18))
+		} else if page == "history" {
+			ui.Text("最近文件").Style(st.FontWeight(st.Bold), st.FontSize(18))
 		}
 		ui.Row().Style(st.Width(0), st.Grow(1), st.Align(st.Center), st.Height(st.Fill), st.Gap(4)).Children(func() {
 			ui.Box().DragWindow().Style(st.Grow(1), st.Height(st.Fill))
-			if page == "settings" {
-				widget.ActionButton("语音模型", "captions", false, func() { d.goPage("speech") })
-				ui.Box().Style(st.Size(1, 18), st.Background(widget.Stroke))
-			}
 			if page == "home" {
 				widget.ClickRow("打开目录", func() { d.check(d.s.OpenFolder()) }).Style(st.Height(32), st.Padding(0, 9, 0, 9)).Children(func() {
 					widget.Glyph("folder", 17, widget.Muted)

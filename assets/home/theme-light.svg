@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 84">
+  <defs>
+    <linearGradient id="day" x2=".2" y2="1">
+      <stop stop-color="#73baff"/><stop offset=".5" stop-color="#caedff"/><stop offset=".75" stop-color="#fff4c3"/>
+    </linearGradient>
+    <linearGradient id="lake" x2=".4" y2="1">
+      <stop stop-color="#81daff"/><stop offset="1" stop-color="#3986fa"/>
+    </linearGradient>
+  </defs>
+  <rect width="140" height="84" rx="12" fill="url(#day)"/>
+  <circle cx="98" cy="25" r="16" fill="#fffae0" opacity=".35"/>
+  <circle cx="98" cy="25" r="12" fill="#fff7ce"/>
+  <path d="M12 23q3-4 9-4a10 10 0 0 1 18-2q8-2 11 4l10 2Z M105 35l9-2q7-9 16 0l8 2Z" fill="#fff" opacity=".78"/>
+  <path d="M0 42 19 31 37 44 58 22 80 43 90 39 105 48 124 31 140 43V62H0Z" fill="#86bcff"/>
+  <path d="M40 41 58 22 74 37 61 32 57 35 53 31Z" fill="#f3faff"/>
+  <path d="M0 32 42 55 60 45 83 57 114 42 120 45 140 33V69H0Z" fill="#548ffc"/>
+  <path d="M0 56H140V72Q140 84 128 84H12Q0 84 0 72Z" fill="url(#lake)"/>
+  <path d="M72 60h32m-22 5h25m-38 5h17m-27 7h18" stroke="#c5f4ff" stroke-width="2" stroke-linecap="round"/>
+  <path d="M0 43Q17 49 27 59L56 69 0 74ZM140 48 125 56 113 67 140 62Z" fill="#3063da"/>
+  <path d="M0 56Q17 64 23 69L70 84H12Q0 84 0 72ZM140 61 123 72 81 84H128Q140 84 140 72Z" fill="#254fb0"/>
+</svg>

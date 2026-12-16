@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/egoist/mygo"
 	st "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"jietuluping/assets"
 	"jietuluping/internal/widget"
 )
 
@@ -24,35 +26,60 @@ func themeSource(mode mygo.ThemeSource) mygo.ThemeSource {
 	}
 }
 
+// These small, fixed-color previews must show both palettes even when the
+// application is dark. Decode them only on the first visit to settings.
+var themePreviews = sync.OnceValue(func() map[mygo.ThemeSource]*ui.SVG {
+	return map[mygo.ThemeSource]*ui.SVG{
+		mygo.ThemeSystem: ui.MustParseSVG(assets.HomeArt("theme-system")),
+		mygo.ThemeLight:  ui.MustParseSVG(assets.HomeArt("theme-light")),
+		mygo.ThemeDark:   ui.MustParseSVG(assets.HomeArt("theme-dark")),
+	}
+})
+
 func (d *dashboard) themeSelector() {
-	ui.Row().Style(st.Align(st.Center), st.Height(42), st.NoShrink(true)).Children(func() {
-		sectionTitle("主题模式")
-		widget.Spacer()
-		ui.Row().Style(st.Background(widget.Soft), st.Radius(10), st.Padding(3), st.Gap(2)).Children(func() {
-			for _, item := range []struct {
-				mode        mygo.ThemeSource
-				icon, title string
-			}{
-				{mygo.ThemeSystem, "system", "跟随系统"},
-				{mygo.ThemeLight, "sun", "浅色"},
-				{mygo.ThemeDark, "moon", "深色"},
-			} {
-				on := func() bool { return themeSource(d.options.Get().Theme) == item.mode }
-				tint := func() st.Color { return widget.Pick(on(), widget.Link, widget.Muted) }
-				widget.ClickRow(item.title, func() {
-					o := d.options.Peek()
-					if themeSource(o.Theme) != item.mode {
-						o.Theme = item.mode
-						d.save(o)
-					}
-				}).Checked(on).Style(st.Height(31), st.Padding(0, 14, 0, 14), st.Gap(6),
-					st.Hover(st.Background(widget.Pale)), st.Checked(st.Background(widget.Raised),
-						st.Shadow(st.BoxShadow{Y: 1, Blur: 4, Color: st.RGBA(10, 20, 40, .14)}))).Children(func() {
-					ui.Icon(widget.Vectors()[item.icon]).Style(st.Size(16), st.TextColor(tint))
-					ui.Text(item.title).Style(st.SingleLine(true), st.FontSize(13), st.FontWeight(st.Semibold), st.TextColor(tint))
+	size := ui.Current().Size()
+	ui.Row().Role(ui.RoleRadioGroup).Label("主题模式").Style(st.Gap(settingsGap), st.NoShrink(true), st.Height(func() st.Length {
+		return st.Length(widget.Clamp(size.Get().Height*.15-9, 62, 94))
+	})).Children(func() {
+		for _, item := range []struct {
+			mode  mygo.ThemeSource
+			title string
+		}{
+			{mygo.ThemeSystem, "跟随系统"},
+			{mygo.ThemeLight, "浅色"},
+			{mygo.ThemeDark, "深色"},
+		} {
+			selected := func() bool { return themeSource(d.options.Get().Theme) == item.mode }
+			tint := func() st.Color { return widget.Pick(selected(), widget.Link, widget.Ink) }
+			widget.ClickRow(item.title, func() {
+				o := d.options.Peek()
+				if themeSource(o.Theme) != item.mode {
+					o.Theme = item.mode
+					d.save(o)
+				}
+			}).Role(ui.RoleRadio).Checked(selected).Style(st.Width(0), st.Grow(1), st.Height(st.Fill), st.Gap(12), st.Radius(14),
+				st.Padding(0, 14, 0, 10), st.BorderWidth(1), st.BorderColor(settingsBorder), st.Background(settingsSurface),
+				st.Hover(st.BorderColor(widget.Link)), st.Checked(st.Background(widget.Pair("#edf4ff", "#1c3051")),
+					st.BorderColor(widget.Link), st.BorderWidth(2), st.Padding(0, 13, 0, 9))).Children(func() {
+				width := func() float32 {
+					s := size.Get()
+					return widget.Clamp(min(s.Width*.12-12, s.Height*.25-46), 64, 104)
+				}
+				ui.Image(themePreviews()[item.mode]).Style(st.Width(func() st.Length { return st.Length(width()) }),
+					st.Height(func() st.Length { return st.Length(width() * .6) }), st.Radius(8), st.Overflow(st.Clip))
+				ui.Text(item.title).Style(st.Grow(1), st.SingleLine(true), st.FontSize(15), st.FontWeight(st.Semibold),
+					st.NoShrink(true), st.TextColor(tint))
+				ui.DynamicOn(selected, func(on bool) {
+					ui.Row().Style(st.Size(19), st.NoShrink(true), st.Radius(10), st.Align(st.Center), st.Justify(st.Center),
+						st.BorderWidth(1), st.BorderColor(widget.Pick(on, widget.Blue, widget.SwitchOff)),
+						st.Background(widget.Pick(on, widget.Blue, settingsSurface))).Children(func() {
+						if on {
+							widget.Glyph("check", 14, widget.White)
+						}
+					})
 				})
-			}
-		})
+			})
+		}
 	})
 }
 

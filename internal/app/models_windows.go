@@ -81,9 +81,9 @@ func (d *dashboard) modelSettings() {
 	m.init()
 	removing := ui.NewSignal(-1)
 	refresh := ui.NewSignal(0)
-	ui.ScrollView().Style(st.Grow(1), st.Padding(6, 32, 20, 32), st.Gap(10)).Children(func() {
+	settingsScroll(func() {
 		ui.Row().Style(st.Align(st.Center), st.Gap(8)).Children(func() {
-			widget.Glyph("captions", 20, widget.Link)
+			widget.Glyph("captions", 20, settingsViolet)
 			sectionTitle("离线字幕识别")
 			widget.Spacer()
 			widget.ActionButton("刷新", "", false, func() { refresh.Set(refresh.Peek() + 1); removing.Set(-1) })
@@ -105,7 +105,7 @@ func (d *dashboard) modelSettings() {
 				if active == int(c) {
 					state = "安装中"
 				}
-				ui.Row().Style(st.Height(78), st.NoShrink(true), st.Background(widget.Soft), st.Radius(12), st.Padding(0, 14, 0, 16), st.Align(st.Center), st.Gap(8)).Children(func() {
+				settingsCard(ui.Row()).Style(st.Height(82), st.NoShrink(true), st.Padding(0, 14, 0, 18), st.Align(st.Center), st.Gap(8)).Children(func() {
 					ui.Column().Style(st.Width(0), st.Grow(1), st.Gap(7)).Children(func() {
 						ui.Row().Style(st.Gap(10), st.Align(st.Center)).Children(func() {
 							ui.Text(c.Name()).Style(st.FontWeight(st.Semibold), st.FontSize(15))
