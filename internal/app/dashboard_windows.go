@@ -1,7 +1,6 @@
 package app
 
 import (
-	"image"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +25,7 @@ type dashboard struct {
 	historyScroll     *ui.ScrollState
 	posters           map[string]*ui.Signal[*ui.Bitmap]
 	posterFolder      string
+	listing           bool
 	epoch             int
 	stopLoading       func()
 	toastTimer        *time.Timer
@@ -33,11 +33,9 @@ type dashboard struct {
 	keyChoice         *ui.Signal[string]
 	player            *ui.VideoPlayer
 	previewMuted      *ui.Signal[bool]
-	preview           *ui.Bitmap
-	still             *image.RGBA
+	photo             *photoView
 	copying           bool
 	previewFailed     bool
-	strips            []*ui.Bitmap
 	file              *ui.Signal[media.Item]
 	backPage          string
 	login             bool
@@ -213,6 +211,13 @@ func (d *dashboard) header(page string) {
 			})
 		} else if page == "preview" {
 			d.previewNavigation()
+			ui.Dynamic(func() {
+				d.file.Get()
+				d.revision.Get()
+				if d.photo != nil {
+					d.photo.controls()
+				}
+			})
 		} else {
 			title := map[string]string{"settings": "设置", "license": "开源许可", "shortcut": "自定义快捷键", "history": "最近文件"}[page]
 			ui.Text(title).Style(st.FontWeight(st.Bold), st.FontSize(18))

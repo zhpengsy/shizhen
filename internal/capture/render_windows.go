@@ -16,6 +16,18 @@ type RenderOptions struct {
 	GIF      bool
 	Raster   Rasterize
 	Progress func(int)
+	// Project time, end exclusive. Zero values export the entire timeline.
+	Start, End time.Duration
+}
+
+func (o RenderOptions) Duration(total time.Duration) time.Duration {
+	if o.Start == 0 && o.End == 0 {
+		return total
+	}
+	if o.Start < 0 || o.End <= o.Start || o.End > total {
+		return 0
+	}
+	return o.End - o.Start
 }
 
 // Simple MP4 trims use the system composition. Edited pictures use a single
@@ -24,7 +36,13 @@ func RenderProject(ctx context.Context, p editor.Project, path string, o RenderO
 	if !p.Valid() {
 		return errors.New("视频、轨道或导出设置无效")
 	}
-	if !o.GIF && !p.RenderFrames() {
+	length := p.Clips.Duration()
+	duration := o.Duration(length)
+	if duration < 100*time.Nanosecond {
+		return errors.New("导出区间无效，请重新框选")
+	}
+	from, until := o.Start, o.Start+duration
+	if !o.GIF && !p.RenderFrames() && duration == length {
 		return RenderMP4(ctx, p.Clips, path)
 	}
 	if err = ctx.Err(); err != nil {
@@ -56,9 +74,11 @@ func RenderProject(ctx context.Context, p editor.Project, path string, o RenderO
 		}
 		defer shutdownMF()
 		bg := p.Music
-		mixer.bg, err = openMix(bg.Path, bg.In, 1, bg.Volume, false)
-		if err != nil {
-			return err
+		if bg.Start < until && bg.End(length, 0) > from {
+			mixer.bg, err = openMix(bg.Path, bg.In+max(0, from-bg.Start), 1, bg.Volume, false)
+			if err != nil {
+				return err
+			}
 		}
 		defer mixer.bg.close()
 		if s := mixer.bg; s != nil {
@@ -66,7 +86,7 @@ func RenderProject(ctx context.Context, p editor.Project, path string, o RenderO
 			if s.dec.Len() > 0 {
 				duration = time.Duration(float64(s.dec.Len()) / float64(s.dec.SampleRate()) * float64(time.Second))
 			}
-			s.rangeAt(bg.Start, bg.End(p.Clips.Duration(), duration), bg.FadeIn, bg.FadeOut)
+			s.rangeAt(bg.Start-from, bg.End(length, duration)-from, bg.FadeIn, bg.FadeOut)
 		}
 		sink.spec = videoSpec{path: path, w: size.X, h: size.Y, fps: fps, sound: true, quality: p.Output.Quality}
 		defer free(&sink.writer)
@@ -78,36 +98,64 @@ func RenderProject(ctx context.Context, p editor.Project, path string, o RenderO
 		}
 	}
 	rgba := image.NewRGBA(image.Rectangle{Max: size})
-	total := p.Clips.Duration().Nanoseconds() / 100
+	total := duration.Nanoseconds() / 100
 	progress := -1
 	var elapsed time.Duration
+	// Consecutive cuts of the same recording can reuse the decoder. At
+	// most one reader is open, even for a multi-file project.
+	var reader *video.Reader
+	var source string
+	defer func() {
+		if reader != nil {
+			reader.Close()
+		}
+	}()
 	for _, clip := range p.Clips {
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		// Scope all readers, decoded artwork and samples to the current clip.
+		if elapsed >= until {
+			break
+		}
+		begin := elapsed
+		elapsed += clip.Len()
+		lo, hi := max(begin, from), min(elapsed, until)
+		if lo >= hi {
+			continue
+		}
+		// Layer animation and fades live in the original timeline. Only
+		// the timestamps written to the output file restart at zero.
+		offset := lo - begin
+		start, end := (lo-from).Nanoseconds()/100, (hi-from).Nanoseconds()/100
+		if start == end {
+			continue
+		}
 		err = func() error {
 			canvas, err := NewCompositor(clip, size, o.Raster)
 			if err != nil {
 				return err
 			}
-			reader, err := video.NewReader(clip.Path, video.ReaderOptions{})
-			if err != nil {
-				return err
+			if reader == nil || source != clip.Path {
+				if reader != nil {
+					reader.Close()
+				}
+				reader, err = video.NewReader(clip.Path, video.ReaderOptions{})
+				if err != nil {
+					return err
+				}
+				source = clip.Path
 			}
-			defer reader.Close()
 			var voice *mixStream
 			if gif == nil {
-				voice, err = openMix(clip.Path, clip.In, clip.Rate(), clip.Volume, true)
+				voice, err = openMix(clip.Path, clip.In+clip.Source(offset), clip.Rate(), clip.Volume, true)
 				if err != nil {
 					return err
 				}
 				defer voice.close()
 				if voice != nil {
-					voice.rangeAt(elapsed, elapsed+clip.Len(), clip.FadeIn, clip.FadeOut)
+					voice.rangeAt(begin-from, elapsed-from, clip.FadeIn, clip.FadeOut)
 				}
 			}
-			start, end := elapsed.Nanoseconds()/100, (elapsed+clip.Len()).Nanoseconds()/100
 			for i := int64(0); ; i++ {
 				if err := ctx.Err(); err != nil {
 					return err
@@ -120,13 +168,13 @@ func RenderProject(ctx context.Context, p editor.Project, path string, o RenderO
 				if end-next < ticksPerSecond/int64(fps)/2 {
 					next = end
 				}
-				sourceAt := min(clip.Out-1, clip.In+clip.Source(time.Duration(stamp-start)*100))
+				local := offset + time.Duration(stamp-start)*100
+				sourceAt := min(clip.Out-1, clip.In+clip.Source(local))
 				frame, _, err := reader.Frame(sourceAt)
 				if err != nil {
 					return err
 				}
-				local := time.Duration(stamp-start) * 100
-				if err = canvas.PaintAt(rgba, frame, Scene{Local: local, At: elapsed + local, Items: p.Items}); err != nil {
+				if err = canvas.PaintAt(rgba, frame, Scene{Local: local, At: begin + local, Items: p.Items}); err != nil {
 					return err
 				}
 				// The same in-place red/blue swap maps RGBA back to BGRA.
@@ -158,7 +206,6 @@ func RenderProject(ctx context.Context, p editor.Project, path string, o RenderO
 		if err != nil {
 			return err
 		}
-		elapsed += clip.Len()
 	}
 	if err = ctx.Err(); err != nil {
 		return err

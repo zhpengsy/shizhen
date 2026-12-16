@@ -181,6 +181,66 @@ func TestMovieRangeHandles(t *testing.T) {
 	check(0, 8*time.Second)
 }
 
+func TestMovieRangePreview(t *testing.T) {
+	m, v := editWorkspace(t)
+	before := m.project.Snapshot()
+	v.Key(0, ui.KeyR)
+	v.Drag(trackPos(t, v, .2, 59), trackPos(t, v, .5, 59))
+	v.Key(0, ui.KeySpace)
+	if !m.playing.Peek() || m.project.At != 2*time.Second {
+		t.Fatal("selection did not start at the left edge", m.project.At)
+	}
+	v.Key(0, ui.KeySpace)
+	if m.playing.Peek() {
+		t.Fatal("preview did not pause")
+	}
+	for _, w := range []float32{1240, 1160, 1050, 1010, 840} {
+		v.Resize(w, 590)
+		v.Frame()
+		var end float32
+		for _, name := range []string{"区间", "预览区间", "导出区间", "删除区间", "取消区间", "联动", "吸附", "放大时间轴", "适应窗口"} {
+			r, ok := v.Find(name)
+			if !ok || r.X < end || r.X+r.W > w || r.W < 20 {
+				t.Fatalf("%s cut off at %v: %v", name, w, r)
+			}
+			end = r.X + r.W
+		}
+	}
+	movieClick(t, v, "导出区间")
+	if !m.exportOpen.Peek() || !v.HasText("仅选中区间") || !v.HasText("640 × 360     ·     25 fps     ·     00:03.000") {
+		t.Fatal(v.Texts())
+	}
+	testkit.Snapshot(t, "range-export", v.Image())
+	movieClick(t, v, "整个视频")
+	if !v.HasText("640 × 360     ·     25 fps     ·     00:10.000") {
+		t.Fatal(v.Texts())
+	}
+	movieClick(t, v, "仅选中区间")
+	movieClick(t, v, "GIF 动图")
+	v.Key(0, ui.KeyEscape)
+	if m.exportOpen.Peek() || !m.strip.marked.Peek() || !m.project.SameContent(before) {
+		t.Fatal("cancel changed timeline")
+	}
+	movieClick(t, v, "预览区间")
+	v.Key(0, ui.KeyEscape)
+	if m.playing.Peek() || m.strip.marked.Peek() {
+		t.Fatal("Esc left preview running")
+	}
+	v.Key(0, ui.KeyR)
+	v.Drag(trackPos(t, v, 0, 59), trackPos(t, v, 1, 59))
+	if r := m.strip.activeRange(); r.lo != 0 || r.hi != m.project.Clips.Duration() {
+		t.Fatal("expected whole selection", r)
+	}
+	v.Key(0, ui.KeyDelete)
+	if !m.project.SameContent(before) {
+		t.Fatal("entire video was removed")
+	}
+	v.Key(ui.Ctrl, ui.KeyE)
+	if !m.exportOpen.Peek() || v.HasText("仅选中区间") || !v.HasText("640 × 360     ·     25 fps     ·     00:10.000") {
+		t.Fatal("whole selection must offer a single range", v.Texts())
+	}
+}
+
 func TestMovieEmptyRangeKeepsClips(t *testing.T) {
 	m, v := editWorkspace(t)
 	v.Key(ui.Ctrl, ui.KeyB)

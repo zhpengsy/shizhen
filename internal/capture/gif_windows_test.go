@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"image/gif"
 	"io"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,6 +25,89 @@ func decodeAnimation(t *testing.T, r io.Reader, size image.Point) *gif.GIF {
 		t.Fatalf("unexpected loop count or dimensions: %d %dx%d", anim.LoopCount, anim.Config.Width, anim.Config.Height)
 	}
 	return anim
+}
+
+func TestGIFIndexAndDelta(t *testing.T) {
+	rng := rand.New(rand.NewPCG(280, 1080))
+	g := &gifSink{}
+	for i := range g.lookup {
+		g.lookup[i] = byte(i % 255)
+	}
+	for w := 1; w <= 129; w++ {
+		pixels, row, prev := make([]byte, w*4), make([]byte, w), make([]byte, w)
+		for trial := range 60 {
+			for i := range pixels {
+				if trial%3 == 0 && i >= 4 {
+					pixels[i] = pixels[i%4]
+				} else {
+					pixels[i] = byte(rng.Uint32())
+				}
+			}
+			g.indexPixels(row, pixels)
+			want := make([]byte, w)
+			colors := bytes.Clone(row)
+			left, right := w, 0
+			for i, v := range row {
+				if v != g.lookup[gifColor(pixels[4*i], pixels[4*i+1], pixels[4*i+2])] {
+					t.Fatal("palette index", w, trial, i)
+				}
+				prev[i], want[i] = v, 255
+				if rng.IntN(60) < trial {
+					prev[i] ^= byte(1 + rng.IntN(255))
+					left, right = min(left, i), i+1
+					want[i] = v
+				}
+			}
+			a, b := gifDelta(row, prev)
+			if a != left || b != right || !bytes.Equal(want, row) || !bytes.Equal(colors, prev) {
+				t.Fatalf("width %d, trial %d, got %d..%d, want %d..%d", w, trial, a, b, left, right)
+			}
+		}
+	}
+}
+
+func BenchmarkGIFDesktop(b *testing.B) {
+	const w, h = 1920, 1080
+	for _, mode := range []string{"still", "cursor", "text", "video"} {
+		b.Run(mode, func(b *testing.B) {
+			sink := newGIFSink(io.Discard, image.Pt(w, h))
+			var frames [2][]byte
+			for n := range frames {
+				raw := make([]byte, w*h*4)
+				for y := range h {
+					for x := range w {
+						i := (y*w + x) * 4
+						v := byte(246)
+						if x%530 < 465 && y%24 < 14 && x%12 < 2 {
+							v = 32
+						}
+						if mode == "text" && y%24 < 14 && (x+3*n)%13 < 4 {
+							v = byte(17 + x%31)
+						}
+						if mode == "cursor" && y >= 300 && y < 322 && x >= 800+n*8 && x < 816+n*8 {
+							v = 6
+						}
+						raw[i], raw[i+1], raw[i+2] = v, v, v
+						if mode == "video" {
+							raw[i], raw[i+1], raw[i+2] = byte(x/5+n*10), byte(y/6+n*12), byte(y/7+n*9)
+						}
+					}
+				}
+				frames[n] = raw
+			}
+			var stamp int64
+			if err := sink.frame(frames[0], 0, 0); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				stamp += ticksPerSecond / 10
+				if err := sink.frame(frames[(stamp/(ticksPerSecond/10))%2], stamp, 0); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }
 
 func TestGIFDeltaAndTiming(t *testing.T) {

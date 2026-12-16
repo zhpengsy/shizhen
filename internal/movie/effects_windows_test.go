@@ -200,6 +200,23 @@ func TestNativeProject(t *testing.T) {
 		}
 	})
 	captureWindow("editor-range")
+	var excerpt cutRange
+	var saved edit.Project
+	mygo.RunOnMain(func() {
+		excerpt = m.strip.activeRange()
+		saved = m.project.Snapshot()
+		m.openExport()
+	})
+	captureWindow("excerpt")
+	mygo.RunOnMain(func() {
+		m.confirmExport(true, folder, edit.Output{GIFFPS: 15}, excerpt)
+	})
+	until(func() bool { return m.cancel == nil })
+	mygo.RunOnMain(func() {
+		if filepath.Ext(m.output.Peek()) != ".gif" || m.strip.activeRange() != excerpt || m.project.At != saved.At || !m.project.SameContent(saved) {
+			t.Error("selection export changed project", m.output.Peek(), m.notice.Peek())
+		}
+	})
 	mygo.RunOnMain(func() { m.library.open.Set(false); m.strip.clearRange() })
 	for _, asGIF := range []bool{false, true} {
 		mygo.RunOnMain(m.openExport)
@@ -209,7 +226,7 @@ func TestNativeProject(t *testing.T) {
 		mygo.RunOnMain(func() {
 			out := m.project.Output
 			out.Quality = 1
-			m.confirmExport(asGIF, folder, out)
+			m.confirmExport(asGIF, folder, out, cutRange{})
 		})
 		until(func() bool { return m.cancel == nil })
 		var path, note string

@@ -77,16 +77,16 @@ func (s *Studio) pinClosed(p *pin.Window) {
 }
 
 func (d *dashboard) pinPreview() {
-	if d.still == nil || d.s.active() != nil {
+	if d.photo == nil || d.s.active() != nil {
 		return
 	}
 	layout, err := desktop.Current(false)
 	if !d.check(err) {
 		return
 	}
-	size := d.still.Rect.Size()
+	size := d.photo.src.Rect.Size()
 	frame := pin.InitialFrame(size, image.Rectangle{}, layout.Screens[0].Work)
-	pin, err := d.s.newPin(&pinImage{Size: size, Frame: frame, pixels: d.still})
+	pin, err := d.s.newPin(&pinImage{Size: size, Frame: frame, pixels: d.photo.src})
 	if !d.check(err) {
 		return
 	}

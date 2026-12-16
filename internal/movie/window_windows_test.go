@@ -100,7 +100,7 @@ func TestNativeMovie(t *testing.T) {
 			time.Sleep(25 * time.Millisecond)
 		}
 		mygo.RunOnMain(func() {
-			t.Errorf("%s failed, notice %q busy %q player %v, thumbs %d", what, m.notice.Peek(), m.busy.Peek(), m.player.Peek() != nil, len(m.strip.cache))
+			t.Errorf("%s failed, notice %q busy %q playing %v, head %v, clip %d, thumbs %d", what, m.notice.Peek(), m.busy.Peek(), m.playing.Peek(), m.project.At, m.project.Selected(), len(m.strip.cache))
 		})
 		t.FailNow()
 	}
@@ -168,10 +168,20 @@ func TestNativeMovie(t *testing.T) {
 	mygo.RunOnMain(func() { m.action("undo"); m.switchTab("片段") })
 	mygo.RunOnMain(func() {
 		// Silence both clips. Leave the media clock active in the hidden window.
-		m.player.Peek().SetMuted(false)
 		m.changeVolume(0)
 		m.seek(0)
 		m.changeVolume(0)
+		m.player.Peek().SetMuted(false)
+		m.strip.selection.Set(cutRange{100 * time.Millisecond, 560 * time.Millisecond})
+		m.strip.marked.Set(true)
+		m.seek(560 * time.Millisecond)
+		m.toggle()
+	})
+	until("preview crosses split", func() bool { return m.playing.Peek() && m.project.Selected() == 1 })
+	until("preview finishes at selected boundary", func() bool { return !m.playing.Peek() && m.project.At == 100*time.Millisecond })
+	mygo.RunOnMain(func() {
+		m.strip.clearRange()
+		m.seek(0)
 		m.toggle()
 	})
 	until("skip deleted range", func() bool {

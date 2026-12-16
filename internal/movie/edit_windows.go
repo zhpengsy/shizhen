@@ -83,9 +83,19 @@ func (m *movieEditor) insertClip(c edit.Clip, at time.Duration) {
 
 type cutRange struct{ lo, hi time.Duration }
 
+func (s *movieStrip) activeRange() cutRange {
+	if s.marked.Peek() {
+		return s.selection.Peek()
+	}
+	return cutRange{}
+}
+
 func (s *movieStrip) clearRange() {
 	if !s.rangeMode.Peek() && !s.marked.Peek() {
 		return
+	}
+	if s.m.playing.Peek() {
+		s.m.pause()
 	}
 	s.selection.Set(cutRange{})
 	s.beforeResize = cutRange{}
@@ -147,6 +157,7 @@ func (s *movieStrip) beginRange(ev ui.PointerEvent) bool {
 	m.pause()
 	m.commitCaption(true)
 	m.notice.Set("")
+	m.output.Set("")
 	s.originalHead, s.oldOffset = m.project.At, s.offset
 	s.drag = "range"
 	if fresh {
@@ -290,7 +301,11 @@ func (s *movieStrip) menu(menu *ui.Menu) {
 	menu.Style(st.Background(cutPanel), st.TextColor(cutLight), st.BorderWidth(1), st.BorderColor(cutLine), st.Radius(9)).
 		ItemStyle(st.TextColor(cutLight), st.FontSize(13), st.Hover(st.Background(cutLine)))
 	if s.marked.Peek() {
-		menu.Item("删除区间").Shortcut(0, ui.KeyDelete).Danger().OnClick(func() { m.action("delete") })
+		menu.Item("预览区间").Shortcut(0, ui.KeySpace).OnClick(m.toggle)
+		menu.Item("导出区间").Shortcut(ui.Ctrl, ui.KeyE).OnClick(m.openExport)
+		menu.Separator()
+		sel := s.activeRange()
+		menu.Item("删除区间").Shortcut(0, ui.KeyDelete).Disabled(sel.hi-sel.lo >= s.total).Danger().OnClick(func() { m.action("delete") })
 		menu.Item("取消选择").Shortcut(0, ui.KeyEscape).OnClick(s.clearRange)
 		return
 	}

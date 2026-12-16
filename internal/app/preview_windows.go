@@ -29,18 +29,16 @@ func (d *dashboard) closePlayer() {
 		d.cancelLoading()
 		d.message("")
 	}
-	if d.s.main != nil && (d.player != nil || d.still != nil) {
+	if d.s.main != nil && (d.player != nil || d.photo != nil) {
 		d.s.releaseWhenIdle()
 	}
 	if d.player != nil {
 		d.player.Close()
 		d.player = nil
 	}
-	d.preview = nil
-	d.still = nil
+	d.photo = nil
 	d.copying = false
 	d.previewFailed = false
-	d.strips = nil
 }
 
 func (d *dashboard) showPreview(item media.Item) {
@@ -62,7 +60,7 @@ func (d *dashboard) showPreview(item media.Item) {
 	// File IO and GIF expansion can take time. An outdated decoder must
 	// never replace a later preview or start sound after hiding the app.
 	go func() {
-		var still *image.RGBA
+		var still, overview *image.RGBA
 		var dec *media.GIFPreview
 		path, err := d.s.file(item.Name)
 		if err == nil && ctx.Err() == nil {
@@ -75,6 +73,7 @@ func (d *dashboard) showPreview(item media.Item) {
 				img, err = media.DecodeStill(ctx, path)
 				if err == nil && ctx.Err() == nil {
 					still = media.RGBAView(img, img.Bounds())
+					overview = media.Overview(still)
 				}
 			}
 		}
@@ -94,18 +93,7 @@ func (d *dashboard) showPreview(item media.Item) {
 			if err == nil {
 				switch {
 				case still != nil:
-					d.still = still
-					size := still.Bounds().Size()
-					if media.IsLongImage(size) {
-						// Tall captures exceed the hardware texture limit on
-						// many systems. Keep each strip independently drawable.
-						for y := 0; y < size.Y; y += 2048 {
-							sub := media.RGBAView(still, image.Rect(0, y, size.X, min(size.Y, y+2048)))
-							d.strips = append(d.strips, ui.NewBitmap(sub))
-						}
-					} else {
-						d.preview = ui.NewBitmap(still)
-					}
+					d.photo = newPhoto(still, overview)
 				case dec != nil:
 					d.player, err = ui.NewVideoPlayer(dec)
 					if err == nil {
@@ -129,17 +117,17 @@ func (d *dashboard) showPreview(item media.Item) {
 // Encode exactly the pixels being viewed, off the UI thread. A preview
 // that was closed or replaced must not overwrite a later clipboard entry.
 func (d *dashboard) copyPreview(send func([]byte) error) {
-	if d.copying || d.still == nil {
+	if d.copying || d.photo == nil {
 		return
 	}
 	d.copying = true
 	d.message("正在复制…")
-	img, w, epoch := d.still, d.s.main, d.epoch
+	img, w, epoch := d.photo.src, d.s.main, d.epoch
 	go func() {
 		var data bytes.Buffer
 		err := media.EncodeImage(&data, img, "png")
 		w.Update(func() {
-			if epoch != d.epoch || d.still != img {
+			if epoch != d.epoch || d.photo == nil || d.photo.src != img {
 				return
 			}
 			d.copying = false
@@ -209,22 +197,15 @@ func (d *dashboard) previewView(item media.Item) {
 	ui.Column().Style(st.Grow(1), st.Padding(0, 24, 18, 24), st.Gap(12)).Children(func() {
 		ui.Dynamic(func() {
 			d.revision.Get()
-			player, still := d.player, d.preview
+			player, photo := d.player, d.photo
 			ui.Box().Style(st.Grow(1), st.Height(0), st.Radius(12), st.Background(widget.Ink), st.Overflow(st.Clip), st.Align(st.Center), st.Justify(st.Center)).Children(func() {
 				if player != nil {
 					ui.Video(player).Fit(ui.Contain).Style(st.Size(st.Fill))
 					ui.Show(func() bool { return player.Err() != nil }, func() {
 						ui.Text("无法播放，请使用系统应用打开").Style(st.Position(st.Absolute), st.TextColor(widget.White))
 					})
-				} else if len(d.strips) > 0 {
-					ui.ScrollView().Style(st.Size(st.Fill), st.Align(st.Center)).Children(func() {
-						for _, part := range d.strips {
-							w, h := part.Size()
-							ui.Image(part).Fit(ui.FillBox).Style(st.Width(st.Fill), st.MaxWidth(w), st.AspectRatio(float32(w)/float32(h)))
-						}
-					})
-				} else if still != nil {
-					ui.Image(still).Fit(ui.Contain).Style(st.Size(st.Fill))
+				} else if photo != nil {
+					photo.view()
 				} else if d.previewFailed {
 					ui.Text("无法预览此文件，请点击下方“打开”使用系统应用查看").Style(st.TextColor(widget.White))
 				} else {
@@ -270,8 +251,8 @@ func (d *dashboard) previewView(item media.Item) {
 				ui.Text(func() string {
 					d.revision.Get()
 					w, h := 0, 0
-					if d.still != nil {
-						w, h = d.still.Rect.Dx(), d.still.Rect.Dy()
+					if d.photo != nil {
+						w, h = d.photo.src.Rect.Dx(), d.photo.src.Rect.Dy()
 					} else if d.player != nil {
 						w, h = d.player.Size()
 					}
@@ -287,7 +268,7 @@ func (d *dashboard) previewView(item media.Item) {
 				widget.ActionButton("剪辑", "split", true, func() { d.startMovie(item.Name) })
 			}
 			if media.IsScreenshot(item.Name) {
-				ui.Show(func() bool { d.revision.Get(); return d.still != nil }, func() {
+				ui.Show(func() bool { d.revision.Get(); return d.photo != nil }, func() {
 					widget.IconButton("ocr", picker.ToolHint("ocr"), d.recognizeText)
 					widget.IconButton("pin", "钉在桌面 (F3)", d.pinPreview)
 					widget.ActionButton("复制", "copy", false, copyImage)

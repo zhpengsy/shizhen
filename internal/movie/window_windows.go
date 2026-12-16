@@ -249,22 +249,30 @@ func (m *movieEditor) add() {
 }
 
 func (m *movieEditor) exportAs(gif bool) {
+	m.exportVideo(gif, m.project.Output, m.strip.activeRange())
+}
+
+func (m *movieEditor) exportVideo(gif bool, output edit.Output, span cutRange) {
 	if m.busy.Peek() != "" || len(m.project.Clips) == 0 || m.strip.drag != "" || m.canvas.drag != "" {
 		return
 	}
 	m.pause()
 	m.commitCaption(true)
 	project := m.project.Snapshot()
+	project.Output = output
 	ctx, cancel := context.WithCancel(context.Background())
 	folder := m.exportFolder
 	m.cancel = cancel
 	m.output.Set("")
 	m.notice.Set("")
 	title := "正在导出 " + widget.Pick(gif, "GIF", "MP4")
+	if span.hi > span.lo {
+		title += " 区间"
+	}
 	m.busy.Set(title + "…")
 	go func() {
 		defer cancel()
-		opts := capture.RenderOptions{GIF: gif, Raster: rasterLayer, Progress: func(n int) {
+		opts := capture.RenderOptions{GIF: gif, Start: span.lo, End: span.hi, Raster: rasterLayer, Progress: func(n int) {
 			m.win.Update(func() {
 				if !m.closed && ctx.Err() == nil {
 					m.busy.Set(fmt.Sprintf("%s  %d%%", title, n))

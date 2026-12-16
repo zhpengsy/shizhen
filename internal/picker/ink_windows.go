@@ -20,19 +20,24 @@ var colors = []st.Color{
 }
 
 type mark struct {
-	kind                       string
-	from, to, shift            image.Point
-	width, font, block, number int
-	color                      st.Color
-	text                       string
-	pixels                     *brush
-	rectMask                   *pixelGrid
+	kind                               string
+	from, to, shift                    image.Point
+	width, font, block, number, weight int
+	color                              st.Color
+	text                               string
+	pixels                             *brush
+	rectMask                           *pixelGrid
+}
+
+func strokeSize(w int, zoom float32) (int, int) {
+	return max(1, widget.Round(float32([3]int{2, 4, 7}[w])/zoom)), max(1, widget.Round(float32([3]int{17, 24, 34}[w])/zoom))
 }
 
 func (e *Editor) makeMark(pt image.Point) *mark {
 	scaled := func(n int) int { return max(1, widget.Round(float32(n)/e.zoom)) }
 	w := e.weight
-	m := &mark{kind: e.tool, from: pt, to: pt, width: scaled([3]int{2, 4, 7}[w]), font: scaled([3]int{17, 24, 34}[w]), color: colors[e.color]}
+	width, font := strokeSize(w, e.zoom)
+	m := &mark{kind: e.tool, from: pt, to: pt, width: width, font: font, weight: w, color: colors[e.color]}
 	switch m.kind {
 	case "highlighter":
 		m.width = scaled([3]int{10, 18, 28}[w])

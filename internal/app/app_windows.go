@@ -80,6 +80,7 @@ type job struct {
 	keys         map[string]string
 	recording    atomic.Bool
 	paused       atomic.Bool
+	saving       atomic.Bool
 }
 
 // Run dispatches a helper before acquiring the tray single-instance lock.
@@ -239,7 +240,7 @@ func (s *Studio) ToggleScroll() {
 }
 
 func (s *Studio) Pause() {
-	if j := s.active(); j != nil && j.recording.Load() {
+	if j := s.active(); j != nil && j.recording.Load() && !j.saving.Load() {
 		select {
 		case j.toggle <- struct{}{}:
 		default:

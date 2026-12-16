@@ -2,6 +2,7 @@ package capture
 
 import (
 	"errors"
+	"hash/maphash"
 	"image"
 	"slices"
 )
@@ -123,10 +124,75 @@ type candidate struct {
 // A session compares many frames of the same height. Keep its scratch
 // space local to the stitcher so repeated motion needs no extra garbage.
 type rowMatcher struct {
+	seed   maphash.Seed
+	rows   map[uint64]int
 	probes []anchor
 	counts []int
 	hits   []int
 	best   [10]candidate
+}
+
+func (m *rowMatcher) resetCounts(h int) {
+	if len(m.counts) != 3*h+2 {
+		m.counts = make([]int, 3*h+2)
+	} else {
+		clear(m.counts)
+	}
+}
+
+// For an ordinary page the overlapping content is identical, including
+// faint text that our noise-tolerant matcher deliberately ignores. Look
+// up unique scanlines once, then check every row across their entire span.
+// A hash only finds candidates. Repeated rows never establish a shift.
+func (m *rowMatcher) exact(old, cur []scanRow) (shift, seam int, ok bool) {
+	h := len(old)
+	if m.rows == nil {
+		m.seed, m.rows = maphash.MakeSeed(), make(map[uint64]int, h)
+	} else {
+		clear(m.rows)
+	}
+	for y := range old {
+		key := maphash.Comparable(m.seed, old[y])
+		if _, exists := m.rows[key]; exists {
+			m.rows[key] = -1
+		} else {
+			m.rows[key] = y
+		}
+	}
+	// Unique rows just outside the overlap may reappear on the next
+	// page. Only accept a clear majority and verify the inferred overlap.
+	m.resetCounts(h)
+	positions, votes := m.counts[:h], m.counts[h:]
+	total, count := 0, 0
+	for y := range cur {
+		if cur[y] == old[y] {
+			continue
+		}
+		prev, found := m.rows[maphash.Comparable(m.seed, cur[y])]
+		if !found || prev < 0 || old[prev] != cur[y] {
+			continue
+		}
+		d := prev - y
+		positions[y] = d
+		total++
+		votes[h+d]++
+		if votes[h+d] > count {
+			shift, count = d, votes[h+d]
+		}
+	}
+	overlap := h - max(shift, -shift)
+	if count < 8 || count*3 < total*2 || overlap < max(28, h/12) {
+		return 0, 0, false
+	}
+	first, last := slices.Index(positions, shift), h-1
+	for positions[last] != shift {
+		last--
+	}
+	if last-first < max(24, overlap/3) ||
+		!slices.Equal(old[first+shift:last+shift+1], cur[first:last+1]) {
+		return 0, 0, false
+	}
+	return shift, (first + last) / 2, true
 }
 
 // Rank by the fraction of agreeing features in the actual overlap. Raw
@@ -134,11 +200,7 @@ type rowMatcher struct {
 func (m *rowMatcher) candidates(old, cur []scanRow, probes []anchor) ([]candidate, []anchor) {
 	h := len(cur)
 	maxShift := h - max(28, h/12)
-	if len(m.counts) != 3*h+2 {
-		m.counts = make([]int, 3*h+2)
-	} else {
-		clear(m.counts)
-	}
+	m.resetCounts(h)
 	votes, prefix := m.counts[:2*h+1], m.counts[2*h+1:]
 	var tested, matched [samples / blockWidth]int
 	step := max(1, (len(probes)+255)/256)
@@ -234,6 +296,12 @@ func (m *rowMatcher) match(old, cur []scanRow) (shift, seam int, status scrollSt
 	if slices.Equal(old, cur) {
 		return 0, 0, unchanged
 	}
+	if d, cut, ok := m.exact(old, cur); ok {
+		if d < 0 {
+			return 0, 0, reversed
+		}
+		return d, cut, appended
+	}
 	if m.probes == nil {
 		m.probes = make([]anchor, 0, 3*len(cur))
 	}
@@ -291,26 +359,46 @@ func newStitcher(first *image.RGBA) *stitcher {
 
 // add copies only the tail. The input frame can be reused immediately.
 func (s *stitcher) add(frame *image.RGBA) scrollStatus {
+	limit := min(maxScrollHeight, maxScrollPixels/s.image.Rect.Dx())
+	if s.image.Rect.Dy() >= limit {
+		return atLimit
+	}
 	describe(frame, s.next)
 	d, y, status := s.matcher.match(s.prev, s.next)
 	if status != appended {
 		return status
 	}
 	height := s.image.Rect.Dy() + d
-	if height > maxScrollHeight || height > maxScrollPixels/s.image.Rect.Dx() {
-		return atLimit
-	}
 	stride := s.image.Stride
 	cut := (height - len(s.next) + y) * stride
-	if frame.Stride == stride {
-		s.image.Pix = append(s.image.Pix[:cut], frame.Pix[y*stride:len(s.next)*stride]...)
+	// Append the verified prefix even if the last step straddles the
+	// limit. The seam in the previous frame must not move when clamping.
+	end := len(s.next) - max(0, height-limit)
+	height = min(height, limit)
+	size := height * stride
+	if size > cap(s.image.Pix) {
+		// Go's default append growth repeatedly copies most of the document.
+		// Grow in rows, then cap the allocation at the actual pixel limit.
+		rows := cap(s.image.Pix) / stride
+		rows = min(limit, max(height, rows+max(rows/2, len(s.next))))
+		dst := make([]byte, size, rows*stride)
+		copy(dst[:cut], s.image.Pix[:cut])
+		s.image.Pix = dst
 	} else {
-		s.image.Pix = s.image.Pix[:cut]
-		for i := y; i < len(s.next); i++ {
-			s.image.Pix = append(s.image.Pix, frame.Pix[i*frame.Stride:][:stride]...)
+		s.image.Pix = s.image.Pix[:size]
+	}
+	if frame.Stride == stride {
+		copy(s.image.Pix[cut:], frame.Pix[y*stride:end*stride])
+	} else {
+		for i := y; i < end; i++ {
+			copy(s.image.Pix[cut:], frame.Pix[i*frame.Stride:][:stride])
+			cut += stride
 		}
 	}
 	s.image.Rect.Max.Y = height
+	if height == limit {
+		return atLimit
+	}
 	s.prev, s.next = s.next, s.prev
 	return appended
 }

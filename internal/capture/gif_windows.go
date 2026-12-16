@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"compress/lzw"
+	"encoding/binary"
 	"image"
 	"io"
+	"math/bits"
 	"slices"
 )
 
@@ -98,29 +100,80 @@ func (g *gifSink) header(pixels []byte) {
 	g.out.WriteString("\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00") // Loop indefinitely.
 }
 
+// Desktops have long runs of a single background color. Pack eight
+// indices at once for those runs, with no extra copy of the BGRA screen.
+func (g *gifSink) indexPixels(dst, src []byte) {
+	const repeat = 0x0101010101010101
+	for len(dst) >= 8 {
+		p := src[:32]
+		a, b := binary.LittleEndian.Uint64(p), binary.LittleEndian.Uint64(p[8:])
+		c, d := binary.LittleEndian.Uint64(p[16:]), binary.LittleEndian.Uint64(p[24:])
+		if a == b && a == c && a == d && uint32(a) == uint32(a>>32) {
+			v := g.lookup[gifColor(p[0], p[1], p[2])]
+			binary.LittleEndian.PutUint64(dst, uint64(v)*repeat)
+		} else {
+			for j := range 8 {
+				dst[j] = g.lookup[gifColor(p[4*j], p[4*j+1], p[4*j+2])]
+			}
+		}
+		dst, src = dst[8:], src[32:]
+	}
+	for i := range dst {
+		dst[i] = g.lookup[gifColor(src[4*i], src[4*i+1], src[4*i+2])]
+	}
+}
+
+// Encode only the changed span of each row. Regions between changed rows
+// must remain transparent, including the blank space between two cursors.
+func gifDelta(row, prev []byte) (int, int) {
+	left, right := len(row), 0
+	x := 0
+	for ; x+8 <= len(row); x += 8 {
+		cur := binary.LittleEndian.Uint64(row[x:])
+		diff := cur ^ binary.LittleEndian.Uint64(prev[x:])
+		if diff == 0 {
+			binary.LittleEndian.PutUint64(row[x:], ^uint64(0))
+			continue
+		}
+		// Test eight bytes independently. Adding 127 to each low seven
+		// bits sets that byte's high bit iff any of those bits were set.
+		// Include the original high bits and expand zero bytes to 0xff.
+		const low = 0x7f7f7f7f7f7f7f7f
+		same := ^((diff&low + low) | diff | low)
+		binary.LittleEndian.PutUint64(prev[x:], cur)
+		binary.LittleEndian.PutUint64(row[x:], cur|(same>>7)*255)
+		left = min(left, x+bits.TrailingZeros64(diff)/8)
+		right = x + 8 - bits.LeadingZeros64(diff)/8
+	}
+	for ; x < len(row); x++ {
+		if row[x] == prev[x] {
+			row[x] = 255
+		} else {
+			prev[x] = row[x]
+			left, right = min(left, x), x+1
+		}
+	}
+	return left, right
+}
+
 func (g *gifSink) frame(pixels []byte, stamp, _ int64) error {
 	first := g.bounds.Empty()
 	if first {
 		g.header(pixels)
 	}
 	w, h := g.size.X, g.size.Y
-	left, top, right, bottom := w, h, 0, 0
-	for y := range h {
-		start, end := w, 0
-		for x := range w {
-			i := y*w + x
-			p := i * 4
-			v := g.lookup[gifColor(pixels[p], pixels[p+1], pixels[p+2])]
-			if !first && g.previous[i] == v {
-				g.delta[i] = 255
-				continue
+	left, top, right, bottom := 0, 0, w, h
+	g.indexPixels(g.delta, pixels)
+	if first {
+		copy(g.previous, g.delta)
+	} else {
+		left, top, right, bottom = w, h, 0, 0
+		for y := range h {
+			start, end := gifDelta(g.delta[y*w:(y+1)*w], g.previous[y*w:(y+1)*w])
+			if end > 0 {
+				left, right = min(left, start), max(right, end)
+				top, bottom = min(top, y), y+1
 			}
-			g.previous[i], g.delta[i] = v, v
-			start, end = min(start, x), x+1
-		}
-		if end > 0 {
-			left, right = min(left, start), max(right, end)
-			top, bottom = min(top, y), y+1
 		}
 	}
 	if right == 0 {

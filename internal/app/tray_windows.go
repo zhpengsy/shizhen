@@ -47,7 +47,7 @@ func (s *Studio) trayMenu() *mygo.Menu {
 	items := []*mygo.MenuItem{open, mygo.Separator()}
 	exitLabel := "退出拾帧"
 	switch {
-	case quitting || j != nil && j.ctx.Err() != nil:
+	case quitting || j != nil && j.ctx.Err() != nil && !j.saving.Load():
 		return mygo.NewMenu([]*mygo.MenuItem{{Label: "正在结束，请稍候…", Disabled: true}})
 	case j == nil:
 		recordLabel := "开始录屏"
@@ -75,6 +75,9 @@ func (s *Studio) trayMenu() *mygo.Menu {
 		items = append(items, trayItem("finishScroll", "完成长截图", keys["shot"], s.FinishScroll),
 			trayItem("cancel", "取消长截图", "", j.stop))
 		exitLabel = "取消长截图并退出"
+	case j.saving.Load():
+		open.Label = "正在保存录制内容"
+		exitLabel = "保存完成后退出"
 	case j.recording.Load():
 		open.Label = "显示录制控制条"
 		label := "暂停录制"
@@ -100,7 +103,7 @@ func (s *Studio) trayMenu() *mygo.Menu {
 func (s *Studio) updateTray(message string) {
 	if s.report != nil {
 		j := s.active()
-		s.report(workerEvent{Recording: j.recording.Load(), Paused: j.paused.Load(), Scrolling: j.scrolling.Load()})
+		s.report(workerEvent{Recording: j.recording.Load(), Paused: j.paused.Load(), Scrolling: j.scrolling.Load(), Saving: j.saving.Load()})
 		return
 	}
 	if s.tray == nil {
@@ -112,6 +115,8 @@ func (s *Studio) updateTray(message string) {
 	tip := appName
 	if j != nil {
 		switch {
+		case j.saving.Load():
+			message = "正在保存录制内容"
 		case j.scrolling.Load():
 			message = "正在截长图"
 		case j.paused.Load():

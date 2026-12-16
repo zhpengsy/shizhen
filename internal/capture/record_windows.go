@@ -26,6 +26,7 @@ type Options struct {
 type Progress struct {
 	Elapsed time.Duration
 	Paused  bool
+	Saving  bool
 }
 
 // VideoRect trims at most the last column and row for 4:2:0 input.
@@ -46,15 +47,17 @@ func Record(ctx context.Context, opts Options, toggle <-chan struct{}, notify fu
 		return "", err
 	}
 	opts.Rect = r
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	surface, err := newSurface(r)
-	if err != nil {
-		return "", err
-	}
-	defer surface.close()
-	return recordFrames(ctx, opts, toggle, notify, nil, func() ([]byte, error) {
-		return surface.pixels, surface.grab(opts.Cursor)
+	return guardRecording(ctx, opts, time.Second, availableSpace, func(run context.Context) (string, error) {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		surface, err := newSurface(r)
+		if err != nil {
+			return "", err
+		}
+		defer surface.close()
+		return recordFrames(run, opts, toggle, notify, nil, func() ([]byte, error) {
+			return surface.pixels, surface.grab(opts.Cursor)
+		})
 	})
 }
 
@@ -193,19 +196,20 @@ loop:
 			}
 		}
 	}
+	if pausedAt.IsZero() {
+		elapsed = time.Since(begin)
+	}
 	if audio != nil {
 		_ = audio.Stop()
-		if err == nil {
-			_, err = sink.soundTo(audio, soundFrames, (lastTick+frameTicks)*sampleRate/ticksPerSecond)
-		}
+	}
+	notify(Progress{Elapsed: elapsed, Saving: true})
+	if audio != nil && err == nil {
+		_, err = sink.soundTo(audio, soundFrames, (lastTick+frameTicks)*sampleRate/ticksPerSecond)
 	}
 	if err != nil {
 		warning = "录制提前结束，已保留可用部分。" + err.Error()
 	}
 	if animation != nil {
-		if pausedAt.IsZero() {
-			elapsed = time.Since(begin)
-		}
 		return warning, animation.finish(int64(elapsed / 100))
 	}
 	return warning, sink.finish()

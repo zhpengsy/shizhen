@@ -3,7 +3,6 @@ package picker
 
 import (
 	"errors"
-	"fmt"
 	"image"
 	"math"
 	"slices"
@@ -14,12 +13,14 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"jietuluping/internal/capture"
+	"jietuluping/internal/desktop"
 	"jietuluping/internal/media"
 	"jietuluping/internal/widget"
 )
 
 type gesture struct {
 	action       string
+	edge         string
 	start        image.Point
 	point        ui.Point
 	area, target image.Rectangle
@@ -55,6 +56,7 @@ type Editor struct {
 	area, hover             image.Rectangle
 	screen                  int
 	zoom, offset, limit     float32
+	scrollReturn            float32
 	viewBox, viewport, clip ui.Rect
 	fit, long, finished     bool
 	tip                     ui.Point
@@ -149,10 +151,16 @@ func (e *Editor) View() {
 					}
 					return false
 				})
-				text.Style(style, st.FontSize([3]int{17, 24, 34}[e.weight]), st.TextColor(widget.Pick(e.color == 6, widget.Ink, colors[e.color])),
+				weight, ink := e.weight, colors[e.color]
+				if f.index >= 0 {
+					m := e.marks[f.index]
+					weight, ink = m.weight, m.color
+				}
+				text.Style(style, st.FontSize([3]int{17, 24, 34}[weight]), st.TextColor(widget.Pick(ink == colors[6], widget.Ink, ink)),
 					st.FontWeight(st.Semibold), st.Padding(4)).AutoFocus()
 			} else {
 				t := ui.TextInput(f.value).OnSubmit(func() { e.endInput(true) })
+				t.SetTextSelection(0, len(f.value.Peek()))
 				f.field = t
 				t.OnTextKey(func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEscape {
@@ -199,6 +207,11 @@ func (e *Editor) point(x, y float32) image.Point {
 }
 
 func (e *Editor) pixel(x, y float32) image.Point {
+	// Desktop pointer events originate at integral physical pixels. Undo
+	// fractional DPI scaling by rounding, just as drag and resize do.
+	if !e.state.Existing && !e.state.Long {
+		return e.point(x, y)
+	}
 	return image.Pt(int(math.Floor(float64((x-e.viewport.X)/e.zoom))), int(math.Floor(float64((y-e.viewport.Y)/e.zoom))))
 }
 
@@ -229,9 +242,13 @@ func (e *Editor) work() ui.Rect {
 	if len(e.state.Screens) == 0 {
 		return e.viewBox
 	}
+	choice := e.area
+	if choice.Empty() {
+		choice = e.hover
+	}
 	best, index := 0, e.screen
 	for i, s := range e.state.Screens {
-		part := e.area.Intersect(s.Bounds.Pixels())
+		part := choice.Intersect(s.Bounds.Pixels())
 		if n := part.Dx() * part.Dy(); n > best {
 			best, index = n, i
 		}
@@ -291,6 +308,11 @@ func (e *Editor) finish(action string) error {
 		return errors.New("请先框选区域")
 	}
 	r := e.area
+	if len(e.state.Screens) > 0 && !slices.ContainsFunc(e.state.Screens, func(s desktop.PickerScreen) bool {
+		return r.Overlaps(s.Bounds.Pixels())
+	}) {
+		return errors.New("选区位于屏幕之外，请将选区移回显示器内")
+	}
 	c := Choice{Picker: e.state.Picker, X: r.Min.X, Y: r.Min.Y, W: r.Dx(), H: r.Dy(), Action: action}
 	if action == "scroll" {
 		if !e.allowScroll() {
@@ -319,17 +341,6 @@ func (e *Editor) beginText(pt image.Point, index int) {
 		m := e.marks[index]
 		pt = m.from.Add(m.shift)
 		value = m.text
-		for i, c := range colors {
-			if c == m.color {
-				e.color = i
-			}
-		}
-		e.weight = 1
-		if float32(m.font)*e.zoom < 21 {
-			e.weight = 0
-		} else if float32(m.font)*e.zoom > 28 {
-			e.weight = 2
-		}
 	}
 	screen := e.work()
 	pos := e.project(image.Rectangle{Min: pt, Max: pt})
@@ -350,18 +361,19 @@ func (e *Editor) endInput(apply bool) bool {
 	e.notice = ""
 	v := strings.TrimSpace(f.value.Peek())
 	if apply && f.kind == "text" {
-		if v != "" {
+		if f.index >= 0 {
+			m := *e.marks[f.index]
+			if v == "" {
+				e.replace(f.index, nil)
+				e.focus = -1
+			} else if v != m.text {
+				m.text = v
+				e.replace(f.index, &m)
+			}
+		} else if v != "" {
 			m := e.makeMark(f.pos)
 			m.kind, m.text = "text", v
-			if f.index >= 0 {
-				m.font = e.marks[f.index].font
-				e.replace(f.index, m)
-			} else {
-				e.add(m)
-			}
-		} else if f.index >= 0 {
-			e.replace(f.index, nil)
-			e.focus = -1
+			e.add(m)
 		}
 	} else if apply {
 		n, err := strconv.Atoi(v)
@@ -371,14 +383,18 @@ func (e *Editor) endInput(apply bool) bool {
 		} else {
 			size.Y = n
 		}
-		if err != nil || size.X < 64 || size.Y < 64 || size.X > e.src.Bounds().Dx() || size.Y > e.src.Bounds().Dy() {
-			e.notice = "录制尺寸至少 64 × 64，且不能超出屏幕"
+		video := e.state.Kind == "video"
+		smallest := widget.Pick(video, 64, 2)
+		if err != nil || size.X < smallest || size.Y < smallest || size.X > e.src.Bounds().Dx() || size.Y > e.src.Bounds().Dy() {
+			e.notice = widget.Pick(video, "录制尺寸至少 64 × 64，且不能超出屏幕", "截图尺寸至少 2 × 2，且不能超出原图")
 			f.field.Focus()
 			e.surface.Repaint()
 			return false
 		}
-		size.X -= size.X % 2
-		size.Y -= size.Y % 2
+		if video {
+			size.X -= size.X % 2
+			size.Y -= size.Y % 2
+		}
 		e.area = widget.Bounded(image.Rectangle{Min: e.area.Min, Max: e.area.Min.Add(size)}, e.src.Bounds())
 	}
 	e.input.Set(nil)
@@ -408,6 +424,8 @@ func (e *Editor) Command(key string) {
 		e.cancel()
 	case "undo", "redo":
 		e.history(key == "redo")
+	case "duplicate":
+		e.duplicate()
 	case "trash":
 		if e.focus >= 0 {
 			e.replace(e.focus, nil)
@@ -424,7 +442,11 @@ func (e *Editor) Command(key string) {
 		e.move(e.tip.X, e.tip.Y, 0)
 	case "fit":
 		e.fit = !e.fit
-		e.offset = 0
+		if e.fit {
+			e.scrollReturn, e.offset = e.offset, 0
+		} else {
+			e.offset = e.scrollReturn
+		}
 	case "mask", "brush":
 		e.maskBrush = key == "brush"
 	case "width", "height":
@@ -439,9 +461,11 @@ func (e *Editor) Command(key string) {
 	default:
 		switch {
 		case strings.HasPrefix(key, "color"):
-			e.color, _ = strconv.Atoi(key[5:])
+			color, _ := strconv.Atoi(key[5:])
+			e.setStyle(color, -1)
 		case strings.HasPrefix(key, "weight"):
-			e.weight, _ = strconv.Atoi(key[6:])
+			weight, _ := strconv.Atoi(key[6:])
+			e.setStyle(-1, weight)
 		default:
 			e.tool, e.focus = key, -1
 			// Keyboard tool switches have no pointer event to refresh the tip.
@@ -449,6 +473,24 @@ func (e *Editor) Command(key string) {
 		}
 	}
 	e.surface.Repaint()
+}
+
+func (e *Editor) scrollKey(key ui.Key) bool {
+	step := max(1, e.clip.H-36)
+	switch key {
+	case ui.KeyHome:
+		e.offset = 0
+	case ui.KeyEnd:
+		e.offset = e.limit
+	case ui.KeyPageUp:
+		e.offset = max(0, e.offset-step)
+	case ui.KeyPageDown:
+		e.offset = min(e.limit, e.offset+step)
+	default:
+		return false
+	}
+	e.surface.Repaint()
+	return true
 }
 
 func (e *Editor) key(k ui.KeyEvent) bool {
@@ -481,6 +523,9 @@ func (e *Editor) key(k ui.KeyEvent) bool {
 	if e.area.Empty() {
 		return false
 	}
+	if e.long && !e.fit && k.Mods == 0 && e.scrollKey(k.Key) {
+		return true
+	}
 	if k.Key == ui.KeyEnter {
 		e.Command(e.ConfirmAction())
 		return true
@@ -493,6 +538,16 @@ func (e *Editor) key(k ui.KeyEvent) bool {
 			if m.bounds().Inset(-1).Overlaps(e.area) {
 				m.resampleMosaic(e.src)
 				e.replace(e.focus, &m)
+			}
+		} else if ctrl {
+			video := e.state.Kind == "video"
+			minSize := widget.Pick(video, 64, 2)
+			if n == 1 && video {
+				delta = delta.Mul(2)
+			}
+			s := e.area.Size().Add(delta)
+			if s.X >= minSize && s.Y >= minSize && s.X <= e.src.Bounds().Dx() && s.Y <= e.src.Bounds().Dy() {
+				e.area = widget.Bounded(image.Rectangle{Min: e.area.Min, Max: e.area.Min.Add(s)}, e.src.Bounds())
 			}
 		} else {
 			e.area = widget.Bounded(e.area.Add(delta), e.src.Bounds())
@@ -508,7 +563,7 @@ func (e *Editor) key(k ui.KeyEvent) bool {
 		ui.KeyDelete: "trash", ui.KeyBackspace: "trash", ui.KeyF3: "pin"}[k.Key]
 	if ctrl {
 		shift := k.Mods&ui.Shift != 0
-		key = map[ui.Key]string{ui.KeyC: widget.Pick(shift, "ocr", "copy"), ui.KeyS: "save", ui.KeyY: "redo", ui.KeyZ: widget.Pick(shift, "redo", "undo")}[k.Key]
+		key = map[ui.Key]string{ui.KeyC: widget.Pick(shift, "ocr", "copy"), ui.KeyS: "save", ui.KeyD: "duplicate", ui.KeyY: "redo", ui.KeyZ: widget.Pick(shift, "redo", "undo")}[k.Key]
 	}
 	if key == "" {
 		return false
@@ -532,9 +587,10 @@ func (e *Editor) move(x, y float32, mods ui.Modifiers) {
 	e.hasTip = false
 	if over != nil {
 		cur = st.CursorPointer
+	} else if edge := e.objectEdge(x, y); edge != "" {
+		cur = edgeCursor(edge)
 	} else if edge := e.edge(x, y); edge != "" {
-		cur = map[string]st.CursorShape{"n": st.CursorResizeNS, "s": st.CursorResizeNS, "e": st.CursorResizeEW, "w": st.CursorResizeEW,
-			"ne": st.CursorResizeNESW, "sw": st.CursorResizeNESW, "nw": st.CursorResizeNWSE, "se": st.CursorResizeNWSE}[edge]
+		cur = edgeCursor(edge)
 	} else if pt.In(e.area) && widget.Inside(e.clip, x, y) {
 		switch e.tool {
 		case "cursor":
@@ -629,9 +685,12 @@ func (e *Editor) Pointer(ev ui.PointerEvent) {
 				g.bar.Y += grab
 				g.bar.H = max(1, h.rect.H-thumb.H)
 			}
+		} else if edge := e.objectEdge(x, y); edge != "" {
+			copy := *e.marks[e.focus]
+			g.action, g.edge, g.draft = "reshape", edge, &copy
 		} else if edge := e.edge(x, y); edge != "" {
 			e.focus = -1
-			g.action = "resize" + edge
+			g.action, g.edge = "resize", edge
 		} else if !widget.Inside(e.viewport, x, y) || !widget.Inside(e.clip, x, y) {
 			return
 		} else if !e.pixel(x, y).In(e.area) {
@@ -688,9 +747,13 @@ func (e *Editor) Pointer(ev ui.PointerEvent) {
 			if m.pixels != nil || (m.from != m.to && (m.rectMask == nil || !m.bounds().Empty())) {
 				e.add(m)
 			}
+		case "reshape":
+			if *g.draft != *e.marks[e.focus] {
+				e.replace(e.focus, g.draft)
+			}
 		case "object":
 			m := g.draft
-			if m.shift != e.marks[e.focus].shift {
+			if m.shift != e.marks[e.focus].shift && m.bounds().Inset(-1).Overlaps(e.area) {
 				m.resampleMosaic(e.src)
 				e.replace(e.focus, m)
 			} else if g.clicks >= 2 && m.kind == "text" {
@@ -742,26 +805,14 @@ func (e *Editor) drag(ev ui.PointerEvent) {
 		e.area = widget.Bounded(g.area.Add(p.Sub(g.start)), bounds)
 	case "object":
 		g.draft.shift = e.marks[e.focus].shift.Add(p.Sub(g.start))
+	case "reshape":
+		e.reshape(g, p.Sub(g.start))
 	case "draw":
 		p.X = max(e.area.Min.X, min(p.X, e.area.Max.X-1))
 		p.Y = max(e.area.Min.Y, min(p.Y, e.area.Max.Y-1))
 		g.draft.extend(p, ev.Mods&ui.Shift != 0, e.src)
-	default:
-		edge := strings.TrimPrefix(g.action, "resize")
-		a, b := g.area.Min, g.area.Max
-		if strings.Contains(edge, "n") {
-			a.Y = p.Y
-		}
-		if strings.Contains(edge, "s") {
-			b.Y = p.Y
-		}
-		if strings.Contains(edge, "w") {
-			a.X = p.X
-		}
-		if strings.Contains(edge, "e") {
-			b.X = p.X
-		}
-		e.area = widget.Frame(a, b).Intersect(bounds)
+	case "resize":
+		e.area = resizeBox(g.area, g.edge, e.point(ev.X, ev.Y).Sub(g.start), bounds)
 	}
 }
 
@@ -785,17 +836,21 @@ func (e *Editor) paint(p *ui.Painter, r ui.Rect) {
 		widget.ShadeOutside(p, r, a, shade)
 		if !e.area.Empty() {
 			p.Clip(a, 0, func() {
+				var selected *mark
 				p.Transform(ui.Matrix{A: e.zoom, D: e.zoom, X: e.viewport.X, Y: e.viewport.Y}, func() {
 					for i, m := range e.marks {
 						if f := e.input.Peek(); f != nil && f.kind == "text" && f.index == i {
 							continue
 						}
-						if i == e.focus && e.gesture != nil && e.gesture.action == "object" {
+						if i == e.focus && e.gesture != nil && (e.gesture.action == "object" || e.gesture.action == "reshape") {
 							m = e.gesture.draft
 						}
 						m.draw(p, visible)
 						if i == e.focus {
-							p.StrokeDashed(widget.Rect(m.bounds().Inset(-4)), widget.Blue, 1, 1/e.zoom)
+							selected = m
+							if m.kind != "arrow" {
+								p.StrokeDashed(widget.Rect(m.bounds().Inset(-4)), widget.Blue, 1, 1/e.zoom)
+							}
 						}
 					}
 					if g := e.gesture; g != nil && g.action == "draw" {
@@ -805,6 +860,9 @@ func (e *Editor) paint(p *ui.Painter, r ui.Rect) {
 						}
 					}
 				})
+				if selected != nil {
+					e.drawObjectHandles(p, selected)
+				}
 				if e.hasTip && e.input.Peek() == nil {
 					e.brushTip(p)
 				}
@@ -820,17 +878,14 @@ func (e *Editor) paint(p *ui.Painter, r ui.Rect) {
 		}
 	})
 	work := e.work()
-	if !choice.Empty() {
-		size := fmt.Sprintf("%d × %d", choice.Dx(), choice.Dy())
-		caption := widget.Box(widget.Clamp(a.X, work.X+6, work.X+work.W-118), widget.Clamp(a.Y-32, work.Y+7, work.Y+work.H-30), 111, 24)
-		p.Fill(caption, widget.Ink, 6)
-		widget.Label(p, caption, size, 13, widget.White, true)
-	}
 	if !e.finished && !e.area.Empty() && (e.gesture == nil || e.gesture.action == "drag" || e.gesture.action == "range") {
 		e.toolbar(p, a, work)
 	}
 	if e.long {
 		e.longControls(p)
+	}
+	if !choice.Empty() {
+		e.sizeBadge(p, a, work, choice.Size())
 	}
 	if e.notice != "" || e.area.Empty() && e.state.Kind == "video" {
 		t := e.notice

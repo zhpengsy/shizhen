@@ -185,10 +185,12 @@ func bgraToRGBA(dst, src []byte) {
 		return
 	}
 	var group sync.WaitGroup
-	for k := range workers {
+	for k := 1; k < workers; k++ {
 		a, b := n*k/workers*4, n*(k+1)/workers*4
 		group.Go(func() { convertColors(dst[a:b], src[a:b]) })
 	}
+	end := n / workers * 4
+	convertColors(dst[:end], src[:end])
 	group.Wait()
 }
 

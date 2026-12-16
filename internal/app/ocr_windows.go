@@ -48,13 +48,13 @@ func (s *Studio) startOCR(parent *mygo.Window, img *image.RGBA, done func(bool, 
 }
 
 func (d *dashboard) recognizeText() {
-	if d.copying || d.still == nil {
+	if d.copying || d.photo == nil {
 		return
 	}
 	d.cancelLoading()
 	d.copying = true
 	d.message("正在识别文字…")
-	d.stopLoading = d.s.startOCR(d.s.main, d.still, func(copied bool, err error) {
+	d.stopLoading = d.s.startOCR(d.s.main, d.photo.src, func(copied bool, err error) {
 		d.stopLoading, d.copying = nil, false
 		if d.check(err) {
 			d.message(widget.Pick(copied, "文字已复制", ""))

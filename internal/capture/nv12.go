@@ -14,11 +14,19 @@ import (
 // The rows are converted in parallel.
 func bgraToNV12(dst, src []byte, w, h int) {
 	workers := min(runtime.GOMAXPROCS(0), max(1, h/96), 12)
-	var wg sync.WaitGroup
 	pairs := h / 2
+	// Small crops can be converted on the encoder thread without
+	// allocating any goroutines or synchronization objects per frame.
+	if workers == 1 {
+		for p := range pairs {
+			nv12Rows(dst, src, w, h, p)
+		}
+		return
+	}
+	var wg sync.WaitGroup
+	wg.Add(workers)
 	for k := range workers {
 		from, to := pairs*k/workers, pairs*(k+1)/workers
-		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for p := from; p < to; p++ {

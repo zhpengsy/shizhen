@@ -2,4 +2,4 @@
 package release
 
 const Name = "拾帧"
-const Version = "2.7.1"
+const Version = "2.9.0"

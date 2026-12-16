@@ -106,11 +106,15 @@ func (s *Studio) pick(j *job, img image.Image, initialHeight int) (picker.Select
 	j.picker, j.size = id, size
 	j.allowScroll = j.kind == "shot" && !existing && !long
 	s.mu.Unlock()
+	var ed *picker.Editor
 	defer func() {
 		mygo.RunOnMain(func() {
 			if w := s.pickerWindow; w != nil {
 				s.pickerWindow = nil
 				w.Destroy()
+			}
+			if ed != nil {
+				ed.Release()
 			}
 		})
 		s.mu.Lock()
@@ -134,7 +138,6 @@ func (s *Studio) pick(j *job, img image.Image, initialHeight int) (picker.Select
 		state.Hint = "没有拼接到新内容，当前只有第一屏"
 	}
 	var openErr error
-	var ed *picker.Editor
 	mygo.RunOnMain(func() {
 		if j.ctx.Err() != nil {
 			return
@@ -422,6 +425,12 @@ func (s *Studio) video(j *job, border *desktop.Border) (Result, error) {
 	}
 	opts.Path = path
 	warning, err := capture.Record(j.ctx, opts, j.toggle, func(p capture.Progress) {
+		if p.Saving {
+			j.saving.Store(true)
+			s.control(controlState{Stage: "saving", Kind: "video", GIF: j.isGIF(), Seconds: int(p.Elapsed / time.Second)})
+			mygo.RunOnMain(func() { s.updateTray("") })
+			return
+		}
 		first := !j.recording.Swap(true)
 		changed := j.paused.Swap(p.Paused) != p.Paused
 		if first || changed {
@@ -434,7 +443,7 @@ func (s *Studio) video(j *job, border *desktop.Border) (Result, error) {
 			Paused: p.Paused, StopKey: j.keys["video"], PauseKey: j.keys["pause"]})
 	})
 	if err != nil {
-		if st, e := os.Stat(path); e == nil && st.Size() > 4096 && !errors.Is(err, context.Canceled) {
+		if st, e := os.Stat(path); e == nil && st.Size() > 0 && (j.recording.Load() || st.Size() > 4096) && !errors.Is(err, context.Canceled) {
 			return Result{}, fmt.Errorf("%w。未完成的录制文件保留在 %s", err, path)
 		}
 		os.Remove(path)

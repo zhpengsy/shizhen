@@ -28,6 +28,23 @@ func (e *Editor) Finished() bool                  { return e.finished }
 func (e *Editor) Notice() string                  { return e.notice }
 func (e *Editor) Image(sel Selection) image.Image { return sel.Crop(e.src) }
 
+// Release runs on the UI thread after the native picker is destroyed.
+// Pending window callbacks can still reference the editor. Detach all
+// buffers, leaving the caller's frozen frame and submitted crop untouched.
+func (e *Editor) Release() {
+	e.finished = true
+	// A retained draw command may outlive the editor. MyGo's bitmap
+	// shares the source slice, so clearing the Go map alone isn't enough.
+	// The destroyed picker will never need to restore those textures.
+	for _, tile := range e.sourceTiles {
+		tile.ReleasePixelsWith(func() (image.Image, error) { return nil, nil })
+	}
+	e.src, e.grid, e.sourceTiles = nil, nil, nil
+	e.marks, e.undo, e.redo, e.gesture = nil, nil, nil, nil
+	e.submit, e.cancel = nil, nil
+	e.surface = ui.Element{}
+}
+
 func (e *Editor) ClearNotice() {
 	e.notice = ""
 	e.surface.Repaint()

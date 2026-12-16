@@ -550,25 +550,27 @@ func (m *movieEditor) toolbar() {
 			cutButton(b.key, "", b.tip, func() { m.action(b.key) }).Disabled(func() bool { m.revision.Get(); m.textRevision.Get(); return !b.enabled() || m.busy.Get() != "" })
 		}
 		cutDivider()
-		option("range", "区间", "框选要删除的时间范围  R 或 Shift + 拖动", m.rangeTool, func() bool { return m.strip.rangeMode.Get() || m.strip.marked.Get() })
+		option("range", "区间", "框选一段视频以预览、导出或删除  R 或 Shift + 拖动", m.rangeTool, func() bool { return m.strip.rangeMode.Get() || m.strip.marked.Get() })
 		ui.Dynamic(func() {
 			m.revision.Get()
 			if m.strip.marked.Get() || m.strip.rangeMode.Get() {
+				wait := func() bool { return !m.strip.marked.Get() }
+				ui.DynamicOn(m.playing.Get, func(playing bool) {
+					cutButton(widget.Pick(playing, "pause", "play"), widget.Pick(playing, "暂停", "预览"), "播放或暂停选中区间  空格", m.toggle).Label("预览区间").Disabled(wait)
+				})
+				cutButton("export", "导出", "只导出选中的区间  Ctrl + E", m.openExport).Label("导出区间").Style(st.Background(cutSelected)).Disabled(wait)
 				cutButton("trash", "删除区间", "删除橙色选区  Delete", func() { m.action("delete") }).Style(st.Background(st.Hex("#993d4b"))).Disabled(func() bool {
 					sel := m.strip.selection.Get()
 					return !m.strip.marked.Get() || sel.hi-sel.lo >= m.strip.total
 				})
-				cutButton("close", "取消", "取消区间选择  Esc", m.strip.clearRange)
+				cutButton("close", "", "取消区间选择  Esc", m.strip.clearRange).Label("取消区间")
 				ui.Text(func() string {
 					sel := m.strip.selection.Get()
 					if sel.hi <= sel.lo {
 						return "拖动选择区间"
 					}
-					if sel.hi-sel.lo >= m.strip.total {
-						return "请至少保留一帧"
-					}
 					length := "已选 " + movieTime(sel.hi-sel.lo)
-					if size.Get().Width < 1050 {
+					if size.Get().Width < 1160 {
 						return length
 					}
 					return movieTime(sel.lo) + "  –  " + movieTime(sel.hi) + "     ·     " + length
@@ -619,14 +621,14 @@ func (m *movieEditor) status() {
 				icon, tint, note = "import", cutBright, "松开导入 MP4，或在播放头处添加一张图片或一首配乐"
 			case note != "":
 				tint = widget.Amber
-			case m.strip.marked.Get():
-				note = "拖动橙色手柄调整区间    ·    Delete 删除    ·    Esc 取消    ·    Ctrl + Z 撤销"
-			case m.strip.rangeMode.Get():
-				note = "在时间轴上拖动框选要删除的区间    ·    Esc 取消"
 			case last != "":
 				showFile = true
 				icon, tint = "check", st.Hex("#5bd9ae")
 				note = widget.Pick(last == m.draft, "已保存草稿  ", "已导出  ") + filepath.Base(last)
+			case m.strip.marked.Get():
+				note = "拖动橙色手柄调整区间    ·    空格预览    ·    Ctrl + E 导出    ·    Delete 删除    ·    Esc 取消"
+			case m.strip.rangeMode.Get():
+				note = "拖动选择时间范围，选好后可预览、导出或删除    ·    Esc 取消"
 			case m.theater.Get():
 				note = "空格播放或暂停    ·    方向键逐帧查看"
 			case m.canvas.mode.Get() == "crop":

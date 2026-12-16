@@ -76,6 +76,24 @@ func BenchmarkMatchScroll(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkScrollDocument(b *testing.B) {
+	doc := document(760, 12000, true)
+	first := doc.SubImage(image.Rect(0, 0, 760, 1080)).(*image.RGBA)
+	b.ReportAllocs()
+	for b.Loop() {
+		s := newStitcher(first)
+		for y := 156; y <= 10920; y += 156 {
+			view := doc.SubImage(image.Rect(0, y, 760, y+1080)).(*image.RGBA)
+			if status := s.add(view); status != appended {
+				b.Fatal(y, status)
+			}
+		}
+		if s.image.Rect != doc.Rect {
+			b.Fatal(s.image.Rect)
+		}
+	}
+}
 func TestScrollRecovery(t *testing.T) {
 	doc := document(321, 2000, true)
 	view := func(offset int) *image.RGBA { return scrollView(doc, offset, 480, 40, 28) }
@@ -131,11 +149,25 @@ func TestScrollWithSurfaceReuse(t *testing.T) {
 	}
 }
 func TestScrollLimit(t *testing.T) {
-	doc := document(160, 800, false)
-	s := newStitcher(scrollView(doc, 0, 480, 0, 0))
-	s.image.Rect.Max.Y = maxScrollHeight - 10
-	if s.add(scrollView(doc, 50, 480, 0, 0)) != atLimit {
-		t.Fatal("accepted excessive height")
+	for _, stride := range []int{96, 107} {
+		doc := document(stride, 800, false)
+		view := func(y int) *image.RGBA {
+			return doc.SubImage(image.Rect(0, y, 96, y+480)).(*image.RGBA)
+		}
+		s := newStitcher(view(0))
+		s.image = image.NewRGBA(image.Rect(0, 0, 96, maxScrollHeight-10))
+		draw.Draw(s.image, image.Rect(0, maxScrollHeight-490, 96, maxScrollHeight-10), doc, image.Point{}, draw.Src)
+		if s.add(view(50)) != atLimit || s.image.Rect.Dy() != maxScrollHeight || cap(s.image.Pix) != maxScrollHeight*96*4 {
+			t.Fatal("missing final lines or excessive allocation")
+		}
+		for y := range 490 {
+			if s.image.RGBAAt(50, maxScrollHeight-490+y) != doc.RGBAAt(50, y) {
+				t.Fatal("last seam shifted", stride, y)
+			}
+		}
+		if s.add(view(110)) != atLimit {
+			t.Fatal("resumed after reaching height limit")
+		}
 	}
 }
 
@@ -186,6 +218,27 @@ func TestScrollRepeatedRows(t *testing.T) {
 	s := newStitcher(scrollView(doc, 0, 500, 30, 30))
 	if s.add(scrollView(doc, 45, 500, 30, 30)) == appended || s.image.Rect.Dy() != 500 {
 		t.Fatal("ambiguous identical lines should not create a guessed section")
+	}
+}
+
+func TestScrollFaintText(t *testing.T) {
+	// Light grey text on a white page has clear matching scanlines but
+	// doesn't pass the noise tolerance of the approximate matcher.
+	doc := document(760, 2900, true)
+	for i := 0; i < len(doc.Pix); i += 4 {
+		if doc.Pix[i] == 0 {
+			doc.Pix[i], doc.Pix[i+1], doc.Pix[i+2] = 246, 246, 246
+		}
+	}
+	view := func(y int) *image.RGBA { return scrollView(doc, y, 740, 56, 33) }
+	s := newStitcher(view(0))
+	for _, pos := range []int{155, 207, 498, 820, 821, 1004} {
+		if status := s.add(view(pos)); status != appended || !bytes.Equal(s.image.Pix, scrollView(doc, 0, 740+pos, 56, 33).Pix) {
+			t.Fatalf("faint page at %d: status %v, height %d", pos, status, s.image.Rect.Dy())
+		}
+	}
+	if s.add(view(820)) != reversed || s.add(view(1004)) != unchanged {
+		t.Fatal("revisiting old content duplicated a section")
 	}
 }
 

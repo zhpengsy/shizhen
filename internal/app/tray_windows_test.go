@@ -60,6 +60,13 @@ func TestTrayActions(t *testing.T) {
 	if ctx.Err() == nil || s.trayMenu().ItemByID("stop") != nil {
 		t.Fatal("stop was not sent")
 	}
+	j.saving.Store(true)
+	s.Pause()
+	menu = s.trayMenu()
+	quit := menu.ItemByID("quit")
+	if menu.ItemByID("pause") != nil || menu.ItemByID("stop") != nil || len(j.toggle) != 0 || quit == nil || quit.Label != "保存完成后退出" {
+		t.Fatal("recording actions remained while flushing file")
+	}
 }
 
 func TestQuitWaitsForCapture(t *testing.T) {

@@ -224,4 +224,87 @@ func TestTrackExport(t *testing.T) {
 	if err != nil || len(g.Image) < 4 || len(g.Image) > 6 {
 		t.Fatal("GIF frame rate", err)
 	}
+	// Cutting into the middle of a moving overlay must not restart it,
+	// the backing track, or its fades. This segment crosses a split.
+	opts.Start, opts.End = 350*time.Millisecond, 750*time.Millisecond
+	out, err = exportMovie(t.Context(), dir, p, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err = gif.DecodeAll(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := 0
+	for _, d := range g.Delay {
+		cs += d
+	}
+	at := x.Position(opts.Start).Min
+	first := color.RGBAModel.Convert(g.Image[0].At(at.X+50, at.Y+50)).(color.RGBA)
+	if cs != 40 || first.G < 210 || first.R > 40 || first.B > 40 {
+		t.Fatal("wrong GIF interval or motion offset", cs, first)
+	}
+	opts.GIF = false
+	out, err = exportMovie(t.Context(), dir, p, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err := readClip(out)
+	if err != nil || part.Duration < 360*time.Millisecond || part.Duration > 460*time.Millisecond {
+		t.Fatal("wrong MP4 interval", part, err)
+	}
+	data, err = os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rms := toneLevel(t, data, 50, 185); rms < .22 {
+		t.Fatal("audio restarted inside range", rms)
+	}
+	if !p.SameContent(saved) {
+		t.Fatal("range export mutated project")
+	}
+	opts.Start = opts.End
+	if _, err = exportMovie(t.Context(), dir, p, opts); err == nil {
+		t.Fatal("empty interval exported")
+	}
+}
+
+func TestMovieSingleFrame(t *testing.T) {
+	dir := t.TempDir()
+	c, err := readClip(testMovie(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An unavailable file outside the selected range must not be opened.
+	skipped := c
+	skipped.Path = filepath.Join(dir, "missing.mp4")
+	p := edit.Project{Clips: edit.Track{skipped, c, skipped}}
+	width := time.Duration(math.Round(float64(time.Second) / c.FPS))
+	opts := capture.RenderOptions{Start: c.Len(), End: c.Len() + width}
+	out, err := exportMovie(t.Context(), dir, p, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	part, err := readClip(out)
+	if err != nil || part.Duration <= 0 || part.Duration > width+50*time.Millisecond {
+		t.Fatal("one frame MP4", part, err)
+	}
+	opts.GIF = true
+	out, err = exportMovie(t.Context(), dir, p, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := gif.DecodeAll(bytes.NewReader(data))
+	if err != nil || len(g.Image) != 1 || g.Delay[0] != max(2, int(math.Round(width.Seconds()*100))) {
+		t.Fatal("one frame GIF", err)
+	}
+	t.Log("frame", width, "MP4", part.Duration, "GIF", g.Delay[0]*10, "ms")
 }

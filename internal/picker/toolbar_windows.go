@@ -2,6 +2,8 @@ package picker
 
 import (
 	"fmt"
+	"image"
+	"slices"
 	"strconv"
 
 	st "github.com/egoist/mygo/style"
@@ -94,8 +96,56 @@ func (e *Editor) toolPosition(a, work ui.Rect, w, h, extra float32) (ui.Rect, ui
 
 func ToolHint(action string) string { return toolHints[action] }
 
+// Try both outside edges before covering the selection. Leave room for
+// the taller text input, even if the toolbar was moved by hand.
+func (e *Editor) badgeBounds(a, work ui.Rect) ui.Rect {
+	left, right := work.X+6, work.X+work.W-118
+	top, bottom := work.Y+7, work.Y+work.H-30
+	x := widget.Clamp(a.X, left, right)
+	for _, pos := range []ui.Point{
+		widget.Point(x, widget.Clamp(a.Y-32, top, bottom)),
+		widget.Point(x, a.Y+a.H+8),
+		widget.Point(x, a.Y+8),
+		widget.Point(x, top),
+		widget.Point(right, top),
+		widget.Point(left, bottom),
+	} {
+		if pos.Y < top || pos.Y > bottom {
+			continue
+		}
+		reserved := widget.Box(pos.X-4, pos.Y-4, 119, 38)
+		if !slices.ContainsFunc(e.targets, func(h hitTarget) bool {
+			return !reserved.Intersect(h.rect).Empty()
+		}) {
+			return widget.Box(pos.X, pos.Y, 111, 24)
+		}
+	}
+	return ui.Rect{}
+}
+
+func (e *Editor) sizeBadge(p *ui.Painter, a, work ui.Rect, size image.Point) {
+	r := e.badgeBounds(a, work)
+	if r.Empty() {
+		return
+	}
+	p.Fill(r, widget.Ink, 6)
+	if e.state.Kind != "shot" || e.tool != "cursor" || e.area.Empty() || e.gesture != nil || e.finished {
+		widget.Label(p, r, fmt.Sprintf("%d × %d", size.X, size.Y), 13, widget.White, true)
+		return
+	}
+	widget.Label(p, r, "×", 12, st.Hex("#aac4ef"), false)
+	for i, key := range []string{"width", "height"} {
+		field := widget.Box(r.X+2+float32(i)*60, r.Y+1, 47, r.H-2)
+		if widget.Inside(field, e.tip.X, e.tip.Y) {
+			p.Fill(field, st.Hex("#375582"), 5)
+		}
+		widget.Label(p, field, strconv.Itoa(widget.Pick(i == 0, size.X, size.Y)), 13, widget.White, true)
+		e.targetBox(key, "", field)
+	}
+}
+
 var toolHints = map[string]string{
-	"cursor": "移动选区或标注 (V)", "box": "矩形 (R)", "ellipse": "椭圆 (O)", "arrow": "箭头 (A)",
+	"cursor": "移动或编辑 (V)   复制标注 (Ctrl+D)", "box": "矩形 (R)", "ellipse": "椭圆 (O)", "arrow": "箭头 (A)",
 	"pen": "画笔 (P)", "highlighter": "荧光笔 (H)", "mosaic": "马赛克 (M)", "text": "文字 (T)", "number": "序号 (N)",
 	"undo": "撤销 (Ctrl+Z)", "redo": "重做 (Ctrl+Y)", "trash": "删除标注 (Delete)", "scroll": "长截图 (L)",
 	"pin":  "钉在桌面 (F3)",
@@ -139,7 +189,7 @@ func (e *Editor) toolbar(p *ui.Painter, a, work ui.Rect) {
 		width += stride(k)
 	}
 	ratio := min(float32(1), (work.W-24)/width)
-	showPalette := !video && e.tool != "cursor"
+	showPalette := !video && (e.tool != "cursor" || e.selectedStyle() != nil)
 	bar, palette := e.toolPosition(a, work, width*ratio+8, 34, widget.Pick(showPalette, float32(36), 0))
 	e.bar = bar
 	floating(p, bar)
@@ -231,6 +281,10 @@ func (e *Editor) palette(p *ui.Painter, r ui.Rect) {
 	e.targetBox("", "", r)
 	x := r.X + 7
 	y := r.Y + r.H/2
+	current, weight := colors[e.color], e.weight
+	if m := e.selectedStyle(); m != nil {
+		current, weight = m.color, m.weight
+	}
 	if e.tool == "mosaic" {
 		for i, k := range []string{"mask", "brush"} {
 			b := widget.Box(x, y-11, 45, 22)
@@ -249,7 +303,7 @@ func (e *Editor) palette(p *ui.Painter, r ui.Rect) {
 			circle := widget.Box(cx-7, y-7, 14, 14)
 			p.Fill(circle, c, 7)
 			p.Border(circle, st.RGBA(10, 24, 39, .18), 1, 7)
-			if i == e.color {
+			if c == current {
 				p.Border(widget.Box(cx-10, y-10, 20, 20), widget.Blue, 1.6, 10)
 			}
 			e.targetBox(fmt.Sprint("color", i), "", widget.Box(x, r.Y, gap, r.H))
@@ -261,10 +315,10 @@ func (e *Editor) palette(p *ui.Painter, r ui.Rect) {
 	title := widget.Pick(e.brushTool(), "调整粗细 (Ctrl+滚轮)", "")
 	for i, d := range []float32{5, 8, 12} {
 		b := widget.Box(x, y-11, 25, 22)
-		if i == e.weight {
+		if i == weight {
 			p.Fill(b, widget.Pale, 5)
 		}
-		p.Fill(widget.Box(x+(25-d)/2, y-d/2, d, d), widget.Pick(i == e.weight, widget.Blue, widget.Ink), d/2)
+		p.Fill(widget.Box(x+(25-d)/2, y-d/2, d, d), widget.Pick(i == weight, widget.Blue, widget.Ink), d/2)
 		e.targetBox(fmt.Sprint("weight", i), title, b)
 		x += 26
 	}
@@ -272,6 +326,7 @@ func (e *Editor) palette(p *ui.Painter, r ui.Rect) {
 
 func (e *Editor) longControls(p *ui.Painter) {
 	b := widget.Box(e.viewBox.W/2-118, 12, 236, 32)
+	e.targetBox("", "", b)
 	p.Fill(b, st.Hex("#344563"), 8)
 	widget.Label(p, widget.Box(b.X, b.Y, 146, 32), widget.Pick(e.fit, "已显示完整长图", "滚动鼠标查看长图"), 13, widget.White, false)
 	action := widget.Box(b.X+146, b.Y, 90, 32)

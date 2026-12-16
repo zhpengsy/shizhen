@@ -95,7 +95,7 @@ func movieDialog(open *ui.Signal[bool], title string, width int, content func())
 func (m *movieEditor) shortcutDialog() {
 	movieDialog(m.help, "剪辑快捷键", 510, func() {
 		for _, group := range [][][2]string{
-			{{"播放 / 暂停", "空格"}, {"逐帧移动", "←  /  →"}, {"上一段 / 下一段", "Ctrl + ←  /  Ctrl + →"}, {"开头 / 结尾", "Home  /  End"}, {"大图预览", "F"}},
+			{{"播放 / 暂停（已选区间时只播放该段）", "空格"}, {"逐帧移动", "←  /  →"}, {"上一段 / 下一段", "Ctrl + ←  /  Ctrl + →"}, {"开头 / 结尾", "Home  /  End"}, {"大图预览", "F"}},
 			{{"选择区间", "R 后拖动  /  Shift + 拖动"}, {"分割选中内容", "Ctrl + B"}, {"设为开头 / 结尾", "I  /  O"}, {"添加字幕", "T"}, {"复制 / 粘贴", "Ctrl + C  /  Ctrl + V"}, {"删除选中内容", "Delete"}, {"撤销 / 重做", "Ctrl + Z  /  Ctrl + Y"}, {"缩放时间轴", "Ctrl + 滚轮"}, {"临时关闭吸附", "按住 Alt"}, {"取消拖动 / 返回", "Esc"}},
 			{{"添加视频", "Ctrl + O"}, {"保存草稿", "Ctrl + S"}, {"草稿另存为", "Ctrl + Shift + S"}, {"打开导出", "Ctrl + E"}, {"快速导出 GIF", "Ctrl + Shift + G"}},
 		} {
@@ -118,6 +118,8 @@ func (m *movieEditor) shortcutDialog() {
 func (m *movieEditor) exportDialog() {
 	movieDialog(m.exportOpen, "导出设置", 472, func() {
 		gif := ui.NewSignal(m.exportGIF)
+		span := m.strip.activeRange()
+		part := ui.NewSignal(span.hi > span.lo && span.hi-span.lo < m.strip.total)
 		settings := ui.NewSignal(m.project.Output)
 		folder := ui.NewSignal(m.exportFolder)
 		problem := ui.NewSignal("")
@@ -131,12 +133,18 @@ func (m *movieEditor) exportDialog() {
 				})
 			}
 		})
+		if part.Peek() {
+			ui.Dynamic(func() {
+				cutOptions("范围", []string{"整个视频", "仅选中区间"}, widget.Pick(part.Get(), 1, 0), func(i int) { part.Set(i == 1) })
+			})
+		}
 		ui.Dynamic(func() {
 			p := m.project.Snapshot()
 			p.Output = settings.Get()
 			asGIF := gif.Get()
 			size, fps := p.Format(asGIF)
-			ui.Text(fmt.Sprintf("%d × %d     ·     %d fps     ·     %s%s", size.X, size.Y, fps, movieTime(m.strip.total), widget.Pick(asGIF, "     ·     无声循环", ""))).Style(st.TextColor(cutBright))
+			duration := widget.Pick(part.Get(), span.hi-span.lo, m.strip.total)
+			ui.Text(fmt.Sprintf("%d × %d     ·     %d fps     ·     %s%s", size.X, size.Y, fps, movieTime(duration), widget.Pick(asGIF, "     ·     无声循环", ""))).Style(st.TextColor(cutBright))
 		})
 		cutRule()
 		ui.Dynamic(func() {
@@ -186,21 +194,23 @@ func (m *movieEditor) exportDialog() {
 			cutButton("", "取消", "返回剪辑  Esc", func() { m.exportOpen.Set(false) }).Style(st.Background(cutTile), st.Width(70), st.Height(35))
 			ui.DynamicOn(gif.Get, func(asGIF bool) {
 				cutButton("export", widget.Pick(asGIF, "导出 GIF", "导出 MP4"), "生成新文件，保留原视频", func() {
-					m.confirmExport(asGIF, folder.Peek(), settings.Peek())
+					m.confirmExport(asGIF, folder.Peek(), settings.Peek(), widget.Pick(part.Peek(), span, cutRange{}))
 				}).Style(st.Background(widget.Blue), st.Hover(st.Background(cutAccent)), st.Width(116), st.Height(35))
 			})
 		})
 	})
 }
 
-func (m *movieEditor) confirmExport(gif bool, folder string, options edit.Output) {
+func (m *movieEditor) confirmExport(gif bool, folder string, options edit.Output, span cutRange) {
 	if !m.exportOpen.Peek() || m.unavailable() {
 		return
 	}
 	m.exportFolder, m.exportGIF = folder, gif
-	if m.project.SetOutput(options) {
+	// A one-off excerpt must not overwrite the project's full export
+	// preset, clear the selection or add an entry to the undo history.
+	if span.hi == 0 && m.project.SetOutput(options) {
 		m.edited()
 	}
 	m.exportOpen.Set(false)
-	m.exportAs(gif)
+	m.exportVideo(gif, options, span)
 }

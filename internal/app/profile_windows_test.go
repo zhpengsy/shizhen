@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"testing"
 	"time"
 
@@ -16,6 +17,45 @@ import (
 	"jietuluping/internal/picker"
 	"jietuluping/internal/testkit"
 )
+
+// Exercise the resident CPU path in a dedicated process. No hotkeys,
+// desktop pixels, clipboard, tray registration or persistent preferences.
+func TestNativeCaptureSoak(t *testing.T) {
+	batches, _ := strconv.Atoi(os.Getenv("SHIZHEN_SOAK"))
+	if !testkit.Native() || batches < 1 || os.Getenv("MYGO_GPU") != "0" {
+		t.Skip("set SHIZHEN_NATIVE_TEST=1, MYGO_GPU=0 and SHIZHEN_SOAK to the number of batches of ten")
+	}
+	s := &Studio{cfg: testConfig(t.TempDir())}
+	s.cfg.Options.Copy = false
+	t.Setenv("SHIZHEN_PROFILE_TOOL", "cursor")
+	var warm testkit.Usage
+	for batch := 1; batch <= batches; batch++ {
+		for range 10 {
+			j := newJob("shot", "", s.config(), mygo.Point{})
+			s.mu.Lock()
+			s.job = j
+			s.mu.Unlock()
+			out := s.executeCapture(j, time.Time{}, testCapture)
+			j.stop()
+			if out.Error != "" || out.Message == "" {
+				t.Fatal(out)
+			}
+			mygo.RunOnMain(func() { s.finishCapture(inTray, out) })
+		}
+		// Allow the normal idle release to run, without forcing a GC here.
+		time.Sleep(1800 * time.Millisecond)
+		u, err := testkit.Resources()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("after %d selections: %v", batch*10, u)
+		if batch == 1 {
+			warm = u
+		} else if u.GDI > warm.GDI+8 || u.USER > warm.USER+8 || u.Handles > warm.Handles+32 || u.Heap > warm.Heap+12<<20 {
+			t.Errorf("resources did not settle, first batch: %v", warm)
+		}
+	}
+}
 
 func TestNativeProfile(t *testing.T) {
 	if testStudio == nil || os.Getenv("SHIZHEN_PROFILE") != "1" || !mygo.App.WasOpenedAtLogin() {
@@ -161,11 +201,12 @@ func testCapture(s *Studio, j *job) (Result, error) {
 	}
 	ready := make(chan time.Duration, 1)
 	var w *mygo.Window
+	var e *picker.Editor
 	var openErr error
 	src := testkit.Pattern(r.Dx(), r.Dy())
 	start := time.Now()
 	mygo.RunOnMain(func() {
-		e := picker.New(picker.State{Kind: "shot", Full: true}, src, nil, nil)
+		e = picker.New(picker.State{Kind: "shot", Full: true}, src, nil, nil)
 		w = mygo.NewWindow(mygo.WindowOptions{Hidden: true, DisableFocus: true, Frameless: true, DisableShadow: true, DisableResize: true,
 			SkipTaskbar: true, IgnoreMouseEvents: true, Width: 320, Height: 200, Content: ui.View(func() {
 				e.View()
@@ -203,7 +244,10 @@ func testCapture(s *Studio, j *job) (Result, error) {
 		}
 		w.ShowInactive()
 	})
-	defer w.Destroy()
+	defer mygo.RunOnMain(func() {
+		w.Destroy()
+		e.Release()
+	})
 	if openErr != nil {
 		return Result{}, openErr
 	}
@@ -241,6 +285,8 @@ func testControls(s *Studio, j *job) (Result, error) {
 		}
 		select {
 		case <-j.ctx.Done():
+			j.saving.Store(true)
+			s.updateTray("")
 			return Result{Name: "done.mp4"}, nil
 		case <-timeout:
 			return Result{}, fmt.Errorf("stop timeout")
@@ -297,7 +343,7 @@ func TestCaptureWorkerControls(t *testing.T) {
 			}
 			select {
 			case r := <-done:
-				if r.Name != want || r.Error != "" {
+				if r.Name != want || r.Error != "" || kind == "video" && !j.saving.Load() {
 					t.Fatal(r)
 				}
 			case <-time.After(5 * time.Second):

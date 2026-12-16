@@ -8,6 +8,7 @@ var glyphs = map[string]string{
 	"layers":      `<path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/>`,
 	"transition":  `<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m3 5 9 7-9 7m18-14-9 7 9 7"/>`,
 	"expand":      `<path d="M3 9V4h6m6 0h6v5m0 6v5h-6m-6 0H3v-5"/>`,
+	"fitWidth":    `<path d="M2 5v14M22 5v14M5 12h14m-11-3-3 3 3 3m8-6 3 3-3 3"/>`,
 	"shrink":      `<path d="M9 3v6H3m12-6v6h6m-6 12v-6h6m-12 6v-6H3"/>`,
 	"keys":        `<rect x="1.5" y="5" width="21" height="14" rx="2.5"/><path d="M5 9h.15M9.5 9h.15M14 9h.15M18.5 9h.15M5 12h.15M9.5 12h.15M14 12h.15M18.5 12h.15M8 15.5h8"/>`,
 	"import":      `<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 12h8m-4-4v8"/>`,

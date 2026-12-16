@@ -138,8 +138,8 @@ func readPinPixels(p *pinImage, in *json.Decoder, pipe io.Reader) error {
 }
 
 type workerEvent struct {
-	Recording, Paused, Scrolling bool
-	Result                       *Result
+	Recording, Paused, Scrolling, Saving bool
+	Result                               *Result
 }
 
 // EOF also stops an orphaned recording, allowing the encoder to finalize.
@@ -239,6 +239,7 @@ func (s *Studio) runCaptureWorker(j *job, ready time.Time) (Result, bool) {
 			}
 			j.recording.Store(ev.Recording)
 			j.paused.Store(ev.Paused)
+			j.saving.Store(ev.Saving)
 			j.scrolling.Store(ev.Scrolling)
 			mygo.RunOnMain(func() { s.updateTray("") })
 		}

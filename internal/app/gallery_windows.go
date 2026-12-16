@@ -22,6 +22,7 @@ import (
 
 func (d *dashboard) cancelLoading() {
 	d.epoch++
+	d.listing = false
 	if d.stopLoading != nil {
 		d.stopLoading()
 		d.stopLoading = nil
@@ -37,6 +38,7 @@ func (d *dashboard) loadGallery() {
 	epoch := d.epoch
 	ctx, cancel := context.WithCancel(context.Background())
 	d.stopLoading = cancel
+	d.listing = true
 	history := d.page.Peek() == "history"
 	folder := d.s.config().Folder
 	// Snapshot on the UI thread. Switching pages should not start another
@@ -69,20 +71,51 @@ func (d *dashboard) loadGallery() {
 				d.posters[item.Name] = ui.NewSignal(cached[item])
 			}
 			d.items.Set(items)
+			d.listing = false
+			d.loadThumbnails()
 		})
+	}()
+}
+
+func (d *dashboard) selectFilter(filter string) {
+	if d.filter.Peek() == filter {
+		return
+	}
+	d.historyScroll.ScrollTo(0, 0)
+	d.filter.Set(filter)
+	// A pending directory scan will pick up the new filter on completion.
+	if !d.listing {
+		d.loadThumbnails()
+	}
+}
+
+func (d *dashboard) loadThumbnails() {
+	w := d.s.main
+	if w == nil {
+		return
+	}
+	d.cancelLoading()
+	var pending []string
+	for _, item := range d.galleryItems() {
+		if p := d.posters[item.Name]; p != nil && p.Peek() == nil {
+			pending = append(pending, item.Name)
+		}
+	}
+	if len(pending) == 0 {
+		return
+	}
+	epoch := d.epoch
+	ctx, cancel := context.WithCancel(context.Background())
+	d.stopLoading = cancel
+	go func() {
 		// Images can be decoded locally. A single, short-lived decoder serves
 		// all visible movies, without pinning a video device in the tray.
 		var movies []string
-		decoded := false
-		for _, item := range visible {
+		for _, name := range pending {
 			if ctx.Err() != nil {
 				return
 			}
-			if cached[item] != nil {
-				continue
-			}
-			decoded = true
-			path, err := d.s.file(item.Name)
+			path, err := d.s.file(name)
 			if err != nil {
 				continue
 			}
@@ -96,7 +129,7 @@ func (d *dashboard) loadGallery() {
 			}
 			w.Update(func() {
 				if epoch == d.epoch {
-					d.posters[item.Name].Set(ui.NewBitmap(still))
+					d.posters[name].Set(ui.NewBitmap(still))
 				}
 			})
 		}
@@ -111,7 +144,7 @@ func (d *dashboard) loadGallery() {
 			})
 		})
 		// A long PNG can be much bigger than the visible thumbnails.
-		if decoded && ctx.Err() == nil {
+		if ctx.Err() == nil {
 			mygo.RunOnMain(func() {
 				if epoch == d.epoch {
 					d.s.releaseWhenIdle()
@@ -221,12 +254,7 @@ func (d *dashboard) gallery(history bool) {
 			sectionTitle("最近文件")
 		} else {
 			ui.Dynamic(func() {
-				widget.Segments(d.filter.Get(), []string{"all", "shot", ".mp4", ".gif"}, []string{"全部", "截图", "MP4", "GIF"}, nil, func(filter string) {
-					if d.filter.Peek() != filter {
-						d.historyScroll.ScrollTo(0, 0)
-						d.filter.Set(filter)
-					}
-				})
+				widget.Segments(d.filter.Get(), []string{"all", "shot", ".mp4", ".gif"}, []string{"全部", "截图", "MP4", "GIF"}, nil, d.selectFilter)
 			})
 			ui.Text(func() string {
 				return fmt.Sprintf("显示 %d 项", len(d.galleryItems()))

@@ -30,7 +30,11 @@ func (m *movieEditor) toggle() {
 		return
 	}
 	m.commitCaption(true)
-	if m.project.At >= m.project.Clips.Duration() {
+	if r := m.strip.activeRange(); r.hi > r.lo {
+		if m.project.At < r.lo || m.project.At >= r.hi {
+			m.project.Seek(r.lo)
+		}
+	} else if m.project.At >= m.project.Clips.Duration() {
 		m.project.Seek(0)
 	}
 	m.playing.Set(true)
@@ -152,6 +156,13 @@ func (m *movieEditor) tick() {
 	}
 	pos := p.Position()
 	start := t.Clips[:i].Duration()
+	if r := m.strip.activeRange(); r.hi > r.lo && r.hi <= start+c.Len() &&
+		(p.Ended() || pos >= c.Out || pos >= c.In+c.Source(r.hi-start)) {
+		m.pause()
+		t.Seek(r.lo)
+		m.syncPreview()
+		return
+	}
 	if p.Ended() || pos >= c.Out {
 		t.Seek(start + c.Len())
 		if i+1 == len(t.Clips) {

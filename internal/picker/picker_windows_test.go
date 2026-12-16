@@ -3,7 +3,9 @@ package picker
 import (
 	"image"
 	"image/draw"
+	"runtime"
 	"testing"
+	"weak"
 
 	"github.com/egoist/mygo/ui"
 
@@ -156,6 +158,91 @@ func TestDPIAndTaskbar(t *testing.T) {
 	}
 }
 
+func TestPickerPixelEdges(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 1.5, 1.75, 2, 2.25} {
+		e := &Editor{zoom: 1 / scale}
+		for x := -1; x <= 4480; x++ {
+			pt := e.pixel(float32(x)/scale, float32(4480-x)/scale)
+			if pt != image.Pt(x, 4480-x) {
+				t.Errorf("scale %v, physical x=%d mapped to %v", scale, x, pt)
+				break
+			}
+		}
+	}
+	// A scaled still isn't tied to one physical pixel. Fractional points
+	// inside its last column must still hit the image.
+	e := &Editor{state: State{Existing: true}, zoom: 2}
+	if pt := e.pixel(199.75, -0.25); pt != image.Pt(99, -1) {
+		t.Fatal("resized still", pt)
+	}
+}
+
+func TestPickerRelease(t *testing.T) {
+	src := testkit.Pattern(960, 640)
+	pixels := weak.Make(&src.Pix[0])
+	var crop image.Image
+	e := New(State{Kind: "shot", Full: true}, src, func(c Choice) error {
+		sel, err := c.Validate("shot", src.Bounds().Size())
+		if err == nil {
+			crop = sel.Crop(src)
+		}
+		return err
+	}, nil)
+	v := ui.NewTester(e.View, 960, 640)
+	tile := e.sourceTiles[image.Point{}]
+	v.Key(0, ui.KeyEnter)
+	v.Close()
+	e.Release()
+	if tile == nil || crop == nil || crop.At(40, 50) != src.At(40, 50) {
+		t.Fatal("releasing the editor damaged the submitted pixels")
+	}
+	// Simulate a renderer still retaining the last draw command.
+	src, crop = nil, nil
+	runtime.GC()
+	if pixels.Value() != nil {
+		t.Fatal("closed picker retained the source pixels")
+	}
+	runtime.KeepAlive(tile)
+	runtime.KeepAlive(e)
+}
+
+func TestOffsetScreenSelection(t *testing.T) {
+	left := desktop.PickerRect{Y: 128, W: 480, H: 320}
+	right := desktop.PickerRect{X: 480, W: 600, H: 450}
+	var result Choice
+	e := New(State{Kind: "shot", Screens: []desktop.PickerScreen{
+		{Bounds: left, WorkArea: left}, {Bounds: right, WorkArea: right},
+	}}, testkit.Pattern(1080, 450), func(c Choice) error { result = c; return nil }, nil)
+	e.area = image.Rect(155, 35, 367, 110)
+	if err := e.finish("copy"); err == nil || result.Action != "" {
+		t.Fatal("copied an empty gap between monitors")
+	}
+	e.area = image.Rect(410, 35, 524, 150)
+	if err := e.finish("copy"); err != nil || result.W != 114 || result.H != 115 {
+		t.Fatal("cross-monitor selection was cropped", result, err)
+	}
+}
+
+func TestSizeBadgeAvoidsToolbar(t *testing.T) {
+	e := New(State{Kind: "shot"}, testkit.Pattern(960, 640), nil, nil)
+	v := ui.NewTester(e.View, 960, 640)
+	defer v.Close()
+	v.Drag(widget.Point(140, 490), widget.Point(500, 599))
+	for _, key := range []string{"width", "height"} {
+		r := e.ButtonBounds(key)
+		if r.W == 0 || r.Intersect(e.bar).W > 0 {
+			t.Fatal("size field covered by toolbar", key, r, e.bar)
+		}
+	}
+	button(t, v, e, "width")
+	v.Type("240")
+	v.Key(0, ui.KeyEnter)
+	if e.area.Dx() != 240 {
+		t.Fatal("size field not reachable", e.area)
+	}
+	testkit.Snapshot(t, "bottom", v.Image())
+}
+
 func TestNativeVideoArea(t *testing.T) {
 	var choice Choice
 	e := New(State{Kind: "video", GIF: true}, testkit.Pattern(960, 640), func(c Choice) error { choice = c; return nil }, nil)
@@ -218,6 +305,19 @@ func TestNativeLong(t *testing.T) {
 	button(t, v, e, "fit")
 	if !e.fit || e.viewport.H > e.clip.H+1 {
 		t.Fatal("long image fit", e.viewport)
+	}
+	button(t, v, e, "fit")
+	if e.offset != e.limit || e.offset <= 0 {
+		t.Fatal("lost reading position")
+	}
+	v.Key(0, ui.KeyHome)
+	v.Key(0, ui.KeyPageDown)
+	if e.offset <= 0 || e.offset >= e.clip.H {
+		t.Fatal("expected page overlap", e.offset)
+	}
+	v.Key(0, ui.KeyEnd)
+	if e.offset != e.limit {
+		t.Fatal("cannot jump to bottom")
 	}
 	if e.finish("scroll") == nil {
 		t.Fatal("repeat stitch")

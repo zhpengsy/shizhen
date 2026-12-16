@@ -27,7 +27,7 @@ func (s *Studio) control(state controlState) {
 
 func (s *Studio) controlView() {
 	ui.Shortcut(0, ui.KeyEscape, func() {
-		if s.bar.Peek().Stage != "recording" {
+		if stage := s.bar.Peek().Stage; stage != "recording" && stage != "saving" {
 			s.Stop()
 		}
 	})
@@ -52,6 +52,9 @@ func (s *Studio) controlView() {
 				widget.Glyph("drag", 15, st.Hex("#9aabc8"))
 				ui.Box().Style(st.Size(9), st.Radius(6), st.Background(func() st.Color {
 					q := s.bar.Get()
+					if q.Stage == "saving" {
+						return st.Hex("#77b6ff")
+					}
 					return widget.Pick(q.Paused || q.Warning, widget.Amber, widget.Coral)
 				}))
 				ui.Column().Style(st.Grow(1), st.Gap(1)).Children(func() {
@@ -68,6 +71,8 @@ func (s *Studio) controlView() {
 							t = fmt.Sprintf("长截图    %d × %d", b.Width, b.Height)
 						case "starting":
 							t = "正在准备" + t + "…"
+						case "saving":
+							t = fmt.Sprintf("正在保存%s   %02d:%02d:%02d", t, b.Seconds/3600, b.Seconds/60%60, b.Seconds%60)
 						case "recording":
 							t = fmt.Sprintf("%s  %02d:%02d:%02d", widget.Pick(b.Paused, "暂停", t), b.Seconds/3600, b.Seconds/60%60, b.Seconds%60)
 						}
@@ -90,6 +95,8 @@ func (s *Studio) controlView() {
 			case "recording":
 				keyButton(widget.Pick(b.Paused, "play", "pause"), widget.Pick(b.Paused, "继续录制", "暂停录制")+"  "+b.PauseKey, bg, s.Pause)
 				keyButton("stop", "停止并保存  "+b.StopKey, widget.Coral, s.Stop)
+			case "saving":
+				widget.Glyph("save", 18, widget.White)
 			default:
 				keyButton("close", "取消", bg, s.Stop)
 			}

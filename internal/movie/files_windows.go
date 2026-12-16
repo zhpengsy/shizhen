@@ -128,7 +128,7 @@ func exportMovie(ctx context.Context, folder string, project edit.Project, opts 
 		if err != nil {
 			return "", err
 		}
-		if diff := out.Duration - project.Clips.Duration(); diff > time.Second || diff < -time.Second {
+		if diff := out.Duration - opts.Duration(project.Clips.Duration()); diff > time.Second || diff < -time.Second {
 			return "", errors.New("导出文件时长异常，请检查原视频")
 		}
 	}

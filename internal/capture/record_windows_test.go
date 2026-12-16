@@ -30,6 +30,36 @@ func TestNV12(t *testing.T) {
 	if !bytes.Equal(dst[:4], []byte{16, 235, 63, 32}) {
 		t.Fatalf("unexpected Y plane %v", dst)
 	}
+	const w, h = 136, 722
+	src = make([]byte, 4*w*h)
+	for i := range src {
+		src[i] = byte(i ^ (i >> 7))
+	}
+	dst = make([]byte, 3*w*h/2)
+	want := make([]byte, len(dst))
+	for row := range h / 2 {
+		nv12Rows(want, src, w, h, row)
+	}
+	bgraToNV12(dst, src, w, h)
+	if !bytes.Equal(want, dst) {
+		t.Fatal("parallel conversion changed a row")
+	}
+}
+
+func BenchmarkNV12(b *testing.B) {
+	for _, size := range []image.Point{{X: 320, Y: 180}, {X: 1920, Y: 1080}} {
+		b.Run(size.String(), func(b *testing.B) {
+			n := size.X * size.Y
+			src, dst := make([]byte, 4*n), make([]byte, 3*n/2)
+			for i := range src {
+				src[i] = byte(i)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				bgraToNV12(dst, src, size.X, size.Y)
+			}
+		})
+	}
 }
 
 func BenchmarkDesktopColor(b *testing.B) {

@@ -61,6 +61,22 @@ func EncodeImage(w io.Writer, img image.Image, format string) error {
 
 func IsLongImage(size image.Point) bool { return size.Y > 640 && size.Y > size.X*3/2 }
 
+// Overview is for fit-to-window only. Build it beside the decoder so
+// fitting a 100 MP capture never builds a mipmap chain for every strip
+// on the UI thread. Ordinary screenshots need no extra image.
+func Overview(src *image.RGBA) *image.RGBA {
+	w, h := src.Rect.Dx(), src.Rect.Dy()
+	if w*h <= 8<<20 && max(w, h) <= 8192 {
+		return nil
+	}
+	for w*h > 1<<20 || max(w, h) > 4096 {
+		w, h = (w+1)/2, (h+1)/2
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	draw.ApproxBiLinear.Scale(dst, dst.Rect, src, src.Rect, draw.Src, nil)
+	return dst
+}
+
 // Decode just one frame, then keep only a small poster in the gallery.
 func Thumbnail(ctx context.Context, path string) (image.Image, error) {
 	img, err := DecodeStill(ctx, path)

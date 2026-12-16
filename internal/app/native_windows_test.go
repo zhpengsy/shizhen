@@ -121,6 +121,12 @@ func TestControls(t *testing.T) {
 	if !v.HasText("00:01:17") {
 		t.Fatal("clock stopped", v.Texts())
 	}
+	s.bar.Set(&controlState{Stage: "saving", Kind: "video", Seconds: 77})
+	v.Frame()
+	testkit.Snapshot(t, "saving", v.Image())
+	if _, ok := v.Find("停止并保存  "); ok || !v.HasText("正在保存录屏") || !v.HasText("00:01:17") {
+		t.Fatal("saving controls", v.Texts())
+	}
 	s.bar.Set(&controlState{Stage: "scroll", Width: 1240, Height: 1800, Hint: "在蓝框内向下滚动，或点击自动滚动"})
 	v.Resize(454, 60)
 	testkit.Snapshot(t, "scroll", v.Image())
@@ -218,9 +224,9 @@ func TestGalleryView(t *testing.T) {
 		t.Fatal(v.Texts())
 	}
 	d.file.Set(items[0])
-	d.still = testkit.Pattern(220, 1260)
-	d.strips = []*ui.Bitmap{ui.NewBitmap(testkit.Pattern(220, 700)), ui.NewBitmap(testkit.Pattern(220, 560))}
+	d.photo = newPhoto(testkit.Pattern(220, 1260), nil)
 	d.page.Set("preview")
+	v.Frame()
 	v.Frame()
 	testkit.Snapshot(t, "long", v.Image())
 	img := v.Image()
@@ -262,14 +268,14 @@ func TestGalleryNavigation(t *testing.T) {
 	if d.file.Peek() != items[0] {
 		t.Fatal("wrapped before the first file")
 	}
-	d.still = testkit.Pattern(32, 48)
+	d.photo = newPhoto(testkit.Pattern(32, 48), nil)
 	d.revision.Set(d.revision.Peek() + 1)
 	v.Frame()
 	if !v.HasText("复制") {
 		t.Fatal("missing screenshot controls")
 	}
 	v.Key(0, ui.KeyRight)
-	if d.file.Peek() != items[2] || !v.HasText("2 / 2") || d.still != nil || v.HasText("复制") || !v.HasText("C.jpg") {
+	if d.file.Peek() != items[2] || !v.HasText("2 / 2") || d.photo != nil || v.HasText("复制") || v.HasText("100%") || !v.HasText("C.jpg") {
 		t.Fatal("wrong file or stale controls", v.Texts())
 	}
 	v.Key(0, ui.KeyRight)
@@ -410,6 +416,44 @@ func TestNativeGallery(t *testing.T) {
 	if s.main.Page() != nil {
 		t.Fatal("found non-native page")
 	}
+	// Change filters while a directory scan is pending. Only the GIF
+	// should get a poster. Other items start decoding when made visible.
+	mygo.RunOnMain(func() {
+		d.suspend()
+		d.goPage("history")
+		d.loadGallery()
+		d.selectFilter(".gif")
+	})
+	waitFor("filtered gallery", func() bool {
+		p := d.posters[gifName]
+		return !d.listing && p != nil && p.Peek() != nil
+	})
+	var kept *ui.Bitmap
+	mygo.RunOnMain(func() {
+		kept = d.posters[gifName].Peek()
+		for name, p := range d.posters {
+			if name != gifName && p.Peek() != nil {
+				t.Error("decoded hidden file", name)
+			}
+		}
+		d.selectFilter("shot")
+		d.selectFilter(".gif")
+		d.selectFilter("all")
+	})
+	waitFor("resume visible posters", func() bool {
+		for _, p := range d.posters {
+			if p.Peek() == nil {
+				return false
+			}
+		}
+		return len(d.posters) == want
+	})
+	mygo.RunOnMain(func() {
+		if d.posters[gifName].Peek() != kept {
+			t.Error("switching filters discarded a decoded poster")
+		}
+		d.back()
+	})
 	var previous *ui.Signal[*ui.Bitmap]
 	mygo.RunOnMain(func() {
 		previous = d.posters[gifName]
@@ -439,7 +483,7 @@ func TestNativeGallery(t *testing.T) {
 			d.showPreview(media.Item{Name: "拾帧_20231204_120101_222.mp4"})
 		})
 		waitFor("video preview", func() bool {
-			return d.player != nil && d.player.Muted() && d.player.Duration() > 0 && d.still == nil
+			return d.player != nil && d.player.Muted() && d.player.Duration() > 0 && d.photo == nil
 		})
 		mygo.RunOnMain(func() {
 			d.showPreview(media.Item{Name: still.Name})
@@ -461,7 +505,7 @@ func TestNativeGallery(t *testing.T) {
 		d.back()
 		d.showPreview(media.Item{Name: still.Name})
 	})
-	waitFor("long preview", func() bool { return len(d.strips) == 2 && d.player == nil })
+	waitFor("long preview", func() bool { return d.photo != nil && d.photo.long && d.player == nil })
 	if err := os.Remove(filepath.Join(dir, still.Name)); err != nil {
 		t.Fatal(err)
 	}
@@ -480,7 +524,7 @@ func TestNativeGallery(t *testing.T) {
 		}
 		d.copyPreview(func([]byte) error { t.Error("stale preview wrote to clipboard"); return nil })
 		d.suspend()
-		if len(d.items.Peek()) != 0 || len(d.posters) != 0 || d.strips != nil || d.still != nil || d.copying || d.player != nil {
+		if len(d.items.Peek()) != 0 || len(d.posters) != 0 || d.photo != nil || d.copying || d.player != nil {
 			t.Error("cache retained")
 		}
 	})
