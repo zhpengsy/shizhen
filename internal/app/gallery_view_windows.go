@@ -116,7 +116,7 @@ func (d *dashboard) gallery(history bool) {
 }
 
 func (d *dashboard) emptyGallery() {
-	ui.Column().Style(st.Grow(1), st.Gap(8), st.Radius(14), st.Background(st.Hex("#f7f9fc")), st.Align(st.Center), st.Justify(st.Center)).Children(func() {
+	ui.Column().Style(st.Grow(1), st.Gap(8), st.Radius(14), st.Background(widget.Pair("#f7f9fc", "#1c222e")), st.Align(st.Center), st.Justify(st.Center)).Children(func() {
 		ui.Image(homeArt()["empty"]).Style(st.Size(100, 76))
 		hint := "截图和录屏会显示在这里"
 		if d.filter.Get() != "all" {
@@ -150,7 +150,7 @@ func (d *dashboard) card(item media.Item) {
 				m.Item("用系统应用打开").OnClick(func() { d.check(d.s.OpenFile(item.Name)) })
 			}).
 			Style(st.Height(0), st.Grow(1), st.Radius(10), st.Overflow(st.Clip), st.Cursor(st.CursorPointer), st.Background(widget.Soft),
-				st.BorderWidth(1), st.BorderColor(widget.Stroke), st.Hover(st.BorderColor(widget.Blue)), st.FocusVisible(st.BorderColor(widget.Blue))).
+				st.BorderWidth(1), st.BorderColor(widget.Stroke), st.Hover(st.BorderColor(widget.Link)), st.FocusVisible(st.BorderColor(widget.Link))).
 			Children(func() {
 				ui.Dynamic(func() {
 					if poster != nil && poster.Get() != nil {

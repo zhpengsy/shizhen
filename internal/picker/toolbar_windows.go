@@ -12,6 +12,17 @@ import (
 	"jietuluping/internal/widget"
 )
 
+// Cache the theme pairs outside Draw. Moving the pointer repaints both bars.
+var (
+	toolbarPanel    = widget.Pair("#ffffff", "#222b3b")
+	toolbarAccent   = widget.Pair("#2b63f2", "#b4d3ff")
+	toolbarActive   = widget.Pair("#e5efff", "#2d5188")
+	toolbarDisabled = widget.Pair("#b2bccd", "#77859d")
+	toolbarEdge     = st.LightDark(st.RGBA(40, 64, 100, .16), st.RGBA(190, 209, 249, .22))
+	swatchEdge      = st.LightDark(st.RGBA(10, 24, 39, .18), st.RGBA(255, 255, 255, .24))
+	scrollRail      = widget.Pair("#607190", "#42516b")
+)
+
 type handle struct {
 	id   string
 	x, y float32
@@ -36,10 +47,10 @@ func (e *Editor) brushTip(p *ui.Painter) {
 	r := widget.Box(x-diameter/2, y-diameter/2, diameter, diameter)
 	radius := diameter / 2
 	if e.tool == "mosaic" && !e.maskBrush {
-		p.StrokeDashed(r, widget.Ink, 1, 2.5)
+		p.StrokeDashed(r, widget.Navy, 1, 2.5)
 		p.StrokeDashed(r, widget.White, 1, 1)
 	} else {
-		p.Border(widget.Box(r.X-2, r.Y-2, r.W+4, r.H+4), widget.Ink, 1, radius+2)
+		p.Border(widget.Box(r.X-2, r.Y-2, r.W+4, r.H+4), widget.Navy, 1, radius+2)
 		p.Border(widget.Box(r.X-1, r.Y-1, r.W+2, r.H+2), widget.White, 1, radius+1)
 		c := m.color
 		if e.tool == "highlighter" {
@@ -51,10 +62,10 @@ func (e *Editor) brushTip(p *ui.Painter) {
 	}
 	switch e.tool {
 	case "number":
-		widget.Label(p, r, strconv.Itoa(m.number), float32(m.font)*.78*e.zoom, widget.Pick(m.color == widget.White, widget.Ink, widget.White), true)
+		widget.Label(p, r, strconv.Itoa(m.number), float32(m.font)*.78*e.zoom, widget.Pick(m.color == widget.White, widget.Navy, widget.White), true)
 	case "mosaic":
 		p.Fill(widget.Box(x-2, y-2, 4, 4), widget.White, 2)
-		p.Fill(widget.Box(x-1, y-1, 2, 2), widget.Ink, 1)
+		p.Fill(widget.Box(x-1, y-1, 2, 2), widget.Navy, 1)
 	}
 }
 
@@ -64,8 +75,8 @@ func (e *Editor) targetBox(key, title string, r ui.Rect) {
 
 func floating(p *ui.Painter, r ui.Rect) {
 	p.Shadow(r, 9, 0, 3, 14, 0, st.RGBA(19, 32, 59, .20))
-	p.Fill(r, widget.White, 9)
-	p.Border(r, st.RGBA(40, 64, 100, .16), 1, 9)
+	p.Fill(r, toolbarPanel, 9)
+	p.Border(r, toolbarEdge, 1, 9)
 }
 
 func (e *Editor) toolPosition(a, work ui.Rect, w, h, extra float32) (ui.Rect, ui.Rect) {
@@ -128,7 +139,7 @@ func (e *Editor) sizeBadge(p *ui.Painter, a, work ui.Rect, size image.Point) {
 	if r.Empty() {
 		return
 	}
-	p.Fill(r, widget.Ink, 6)
+	p.Fill(r, widget.Navy, 6)
 	if e.state.Kind != "shot" || e.tool != "cursor" || e.area.Empty() || e.gesture != nil || e.finished {
 		widget.Label(p, r, fmt.Sprintf("%d × %d", size.X, size.Y), 13, widget.White, true)
 		return
@@ -218,17 +229,17 @@ func (e *Editor) toolbar(p *ui.Painter, a, work ui.Rect) {
 		icon, c := key, widget.Ink
 		bg := widget.Box(b.X+1, b.Y, b.W-2, 24)
 		if disabled {
-			c = st.Hex("#b2bccd")
+			c = toolbarDisabled
 		} else if active {
-			c = widget.Blue
-			p.Fill(bg, widget.Pale, 5)
+			c = toolbarAccent
+			p.Fill(bg, toolbarActive, 5)
 		}
 		if key == "drag" {
 			c = widget.Muted
 		}
 		if key == "scroll" {
 			icon = "longShot"
-			c = widget.Blue
+			c = toolbarAccent
 		}
 		if key == "reset" || key == "full" {
 			icon = "region"
@@ -271,7 +282,7 @@ func (e *Editor) toolbar(p *ui.Painter, a, work ui.Rect) {
 		}
 		w := max(70, float32(len([]rune(h.title)))*11+12)
 		b := widget.Box(widget.Clamp(h.rect.X+h.rect.W/2-w/2, work.X+5, work.X+work.W-w-5), y, w, 26)
-		p.Fill(b, widget.Ink, 6)
+		p.Fill(b, widget.Navy, 6)
 		widget.Label(p, b, h.title, 12, widget.White, false)
 	}
 }
@@ -290,9 +301,9 @@ func (e *Editor) palette(p *ui.Painter, r ui.Rect) {
 			b := widget.Box(x, y-11, 45, 22)
 			on := e.maskBrush == (i == 1)
 			if on {
-				p.Fill(b, widget.Pale, 5)
+				p.Fill(b, toolbarActive, 5)
 			}
-			widget.Label(p, b, widget.Pick(i == 0, "框选", "涂抹"), 12, widget.Pick(on, widget.Blue, widget.Ink), true)
+			widget.Label(p, b, widget.Pick(i == 0, "框选", "涂抹"), 12, widget.Pick(on, toolbarAccent, widget.Ink), true)
 			e.targetBox(k, "", b)
 			x += 46
 		}
@@ -302,9 +313,9 @@ func (e *Editor) palette(p *ui.Painter, r ui.Rect) {
 			cx := x + gap/2
 			circle := widget.Box(cx-7, y-7, 14, 14)
 			p.Fill(circle, c, 7)
-			p.Border(circle, st.RGBA(10, 24, 39, .18), 1, 7)
+			p.Border(circle, swatchEdge, 1, 7)
 			if c == current {
-				p.Border(widget.Box(cx-10, y-10, 20, 20), widget.Blue, 1.6, 10)
+				p.Border(widget.Box(cx-10, y-10, 20, 20), toolbarAccent, 1.6, 10)
 			}
 			e.targetBox(fmt.Sprint("color", i), "", widget.Box(x, r.Y, gap, r.H))
 			x += gap
@@ -316,9 +327,9 @@ func (e *Editor) palette(p *ui.Painter, r ui.Rect) {
 	for i, d := range []float32{5, 8, 12} {
 		b := widget.Box(x, y-11, 25, 22)
 		if i == weight {
-			p.Fill(b, widget.Pale, 5)
+			p.Fill(b, toolbarActive, 5)
 		}
-		p.Fill(widget.Box(x+(25-d)/2, y-d/2, d, d), widget.Pick(i == weight, widget.Blue, widget.Ink), d/2)
+		p.Fill(widget.Box(x+(25-d)/2, y-d/2, d, d), widget.Pick(i == weight, toolbarAccent, widget.Ink), d/2)
 		e.targetBox(fmt.Sprint("weight", i), title, b)
 		x += 26
 	}
@@ -335,7 +346,7 @@ func (e *Editor) longControls(p *ui.Painter) {
 	e.targetBox("fit", "", action)
 	if e.limit > 0 {
 		track := widget.Box(e.viewport.X+e.viewport.W+14, e.clip.Y, 12, e.clip.H)
-		p.Fill(track, widget.Muted, 6)
+		p.Fill(track, scrollRail, 6)
 		p.Fill(e.scrollThumb(track), widget.White, 6)
 		e.targetBox("range", "", track)
 	}

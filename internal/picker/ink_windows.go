@@ -465,7 +465,7 @@ func (m *mark) draw(p *ui.Painter, visible image.Rectangle) {
 			r = widget.Box(x-diameter/2, y-diameter/2, diameter, diameter)
 			p.Fill(r, m.color, diameter/2)
 			p.Border(r, widget.White, 1, diameter/2)
-			widget.Label(p, r, strconv.Itoa(m.number), font*.78, widget.Pick(m.color == widget.White, widget.Ink, widget.White), true)
+			widget.Label(p, r, strconv.Itoa(m.number), font*.78, widget.Pick(m.color == widget.White, widget.Navy, widget.White), true)
 		case "text":
 			l := p.ShapeText(m.text, st.Of(st.FontSize(font), st.FontWeight(st.Semibold)), 0)
 			p.Text(l, x, y, m.color)

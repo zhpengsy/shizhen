@@ -180,7 +180,7 @@ func (m *movieEditor) mediaPanel() {
 		})
 		cutRule()
 		editorButton("import", "导入素材", "导入视频、图片或音乐到素材库", cutStrong, m.importMedia).
-			Label("导入").Style(st.Background(cutSelected), st.Hover(st.Background(st.Hex("#e3dcff"))), st.Height(34), st.Margin(10, 12, 4, 12))
+			Label("导入").Style(st.Background(cutSelected), st.Hover(st.Background(widget.Pair("#e3dcff", "#46366f"))), st.Height(34), st.Margin(10, 12, 4, 12))
 		ui.Column().Style(st.Height(0), st.Grow(1), st.Padding(4, 9, 4, 9), st.Overflow(st.Scroll), st.Gap(2)).Children(func() {
 			ui.Dynamic(func() {
 				clear(l.covers)
@@ -193,7 +193,7 @@ func (m *movieEditor) mediaPanel() {
 		ui.Show(over.Get, func() {
 			ui.Column().Style(st.Position(st.Absolute), st.Top(3), st.Left(3), st.Bottom(3), st.Right(3),
 				st.Radius(10), st.Align(st.Center), st.Justify(st.Center), st.Gap(8), st.BorderWidth(2), st.BorderColor(cutAccent),
-				st.Background(st.RGBA(244, 240, 255, .96))).Children(func() {
+				st.Background(st.LightDark(st.RGBA(244, 240, 255, .96), st.RGBA(45, 36, 72, .96)))).Children(func() {
 				widget.Glyph("import", 28, cutAccent)
 				ui.Text("松开加入素材库").Style(st.TextColor(cutStrong), st.FontWeight(st.Semibold))
 			})
@@ -203,12 +203,12 @@ func (m *movieEditor) mediaPanel() {
 
 func (m *movieEditor) mediaRow(path string) {
 	name, kind := filepath.Base(path), mediaKind(path)
-	bg, ink := st.Hex("#e3edff"), widget.Blue
+	bg, ink := cutVideo, widget.Link
 	switch kind {
 	case "music":
-		bg, ink = st.Hex("#cdf5e9"), cutTeal
+		bg, ink = cutMusicTrack, cutTeal
 	case "image":
-		bg, ink = st.Hex("#ffead4"), st.Hex("#a6510a")
+		bg, ink = cutImageTrack, cutImageInk
 	}
 	row := widget.ClickRow("使用 "+name, func() { m.placeMedia(path, m.project.At) }).Tooltip(path + "\n点击插入到播放头，或拖到时间轴").Drag(assetRef(path))
 	row.Style(st.Height(48), st.Padding(0, 6, 0, 6), st.Gap(8), st.Cursor(st.CursorGrab), st.Hover(st.Background(cutTile))).Children(func() {

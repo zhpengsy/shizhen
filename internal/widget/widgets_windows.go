@@ -10,13 +10,29 @@ import (
 	"jietuluping/assets"
 )
 
+// The native window fills with the same surface before the first UI frame.
+const SurfaceBackground = "light-dark(#ffffff, #151922)"
+
+// Pair is resolved by MyGo at paint time, including in custom canvases.
+func Pair(light, dark string) st.Color { return st.LightDark(st.Hex(light), st.Hex(dark)) }
+
 var (
+	Surface    = Pair("#ffffff", "#151922")
+	Soft       = Pair("#f1f4f9", "#222936")
+	Raised     = Pair("#ffffff", "#354056")
+	Stroke     = Pair("#e6ebf4", "#333c4c")
+	Ink        = Pair("#17243d", "#edf2fd")
+	Muted      = Pair("#607190", "#a7b5cc")
+	Link       = Pair("#2b63f2", "#90b6ff")
+	Pale       = Pair("#e5efff", "#283e63")
+	Danger     = Pair("#c7344e", "#ff899a")
+	Warning    = Pair("#99510b", "#ffbf73")
+	SwitchOff  = Pair("#bbc5d5", "#53637c")
+	Success    = Pair("#087d70", "#66dcc4")
+	CloseHover = Pair("#ffe5ec", "#572b3a")
+	// Fixed colors for artwork, annotation pixels and high contrast controls.
+	Navy    = st.Hex("#17243d")
 	Blue    = st.Hex("#2b63f2")
-	Pale    = st.Hex("#e5efff")
-	Ink     = st.Hex("#17243d")
-	Muted   = st.Hex("#607190")
-	Stroke  = st.Hex("#e6ebf4")
-	Soft    = st.Hex("#f1f4f9")
 	White   = st.RGB(255, 255, 255)
 	Coral   = st.Hex("#ff4c61")
 	Amber   = st.Hex("#ffb34c")
@@ -84,7 +100,7 @@ func Rule() { ui.Box().Style(st.Height(1), st.Width(st.Fill), st.Background(Stro
 
 func Flip(on bool, fn func()) ui.Element {
 	return ClickRow(Pick(on, "关闭", "开启"), fn).Style(st.Size(36, 21), st.Padding(3), st.Radius(11),
-		st.Justify(Pick(on, st.End, st.Start)), st.Background(Pick(on, Blue, st.Hex("#bbc5d5"))),
+		st.Justify(Pick(on, st.End, st.Start)), st.Background(Pick(on, Blue, SwitchOff)),
 		st.Hover(st.Background(Pick(on, st.Hex("#2052e1"), Muted)))).Children(func() {
 		ui.Box().Style(st.Size(15), st.Radius(8), st.Background(White))
 	})

@@ -17,7 +17,9 @@ func sectionTitle(title string) {
 }
 
 func (d *dashboard) settingsView() {
-	ui.ScrollView().Style(st.Grow(1), st.Padding(6, 36, 18, 36), st.Gap(10)).Children(func() {
+	ui.ScrollView().Style(st.Grow(1), st.Padding(4, 36, 12, 36), st.Gap(8)).Children(func() {
+		d.themeSelector()
+		widget.Rule()
 		sectionTitle("保存位置")
 		ui.Row().Style(st.Height(40), st.Align(st.Center), st.Gap(12)).Children(func() {
 			widget.Glyph("folder", 18, widget.Muted)
@@ -46,7 +48,7 @@ func (d *dashboard) settingsView() {
 					}
 					ui.Column().Style(st.Gap(6), st.Width(0), st.Grow(1)).Children(func() {
 						ui.Text(spec.label).Style(st.FontSize(13))
-						ui.Text(key).Style(st.SingleLine(true), st.TextColor(widget.Blue), st.FontWeight(st.Semibold)).TooltipTruncated()
+						ui.Text(key).Style(st.SingleLine(true), st.TextColor(widget.Link), st.FontWeight(st.Semibold)).TooltipTruncated()
 					})
 					widget.Glyph("pen", 15, widget.Muted)
 				})
@@ -152,7 +154,7 @@ func (d *dashboard) keyView() {
 		sectionTitle(spec.label)
 		ui.Text("按下新的组合键，或在下方手动选择按键").Style(st.TextColor(widget.Muted))
 		ui.Column().Style(st.Size(435, 85), st.Background(widget.Soft), st.Radius(12), st.Align(st.Center), st.Justify(st.Center),
-			st.BorderWidth(1), st.BorderColor(widget.Blue)).Focusable().AutoFocus().OnKey(func(k ui.KeyEvent) bool {
+			st.BorderWidth(1), st.BorderColor(widget.Link)).Focusable().AutoFocus().OnKey(func(k ui.KeyEvent) bool {
 			if k.Key == ui.KeyEscape {
 				return false
 			}
@@ -171,7 +173,7 @@ func (d *dashboard) keyView() {
 					return "已停用"
 				}
 				return strings.ReplaceAll(v, "+", "  +  ")
-			}).Style(st.FontSize(22), st.TextColor(widget.Blue), st.FontWeight(st.Semibold))
+			}).Style(st.FontSize(22), st.TextColor(widget.Link), st.FontWeight(st.Semibold))
 		})
 		ui.Dynamic(func() {
 			key := d.keyChoice.Get()

@@ -86,6 +86,8 @@ func TestOCRPanelBesideSelection(t *testing.T) {
 	x, y := float32(frame.Min.X), float32(frame.Min.Y)
 	v.Drag(widget.Point(x+14, y+47), widget.Point(x+205, y+47))
 	testkit.Snapshot(t, "ocr-layout", v.Image())
+	v.SetDark(true)
+	testkit.Snapshot(t, "ocr-dark", v.Image())
 	if copied != "" {
 		t.Fatal("dragging should not copy")
 	}

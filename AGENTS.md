@@ -12,6 +12,7 @@
 | --- | --- | --- | --- |
 | 启动、常驻内存、关闭窗口、开机自启 | [托盘生命周期](docs/arch/应用与进程.md#托盘生命周期) | [应用](internal/app/app_windows.go) · [托盘](internal/app/tray_windows.go) | 截完图不抢走粘贴目标的焦点 |
 | 首页布局、截图录屏选项、拖入视频或草稿 | [设置与文件](docs/plan/截图录屏与文件.md#设置与文件) | [首页](internal/app/home_windows.go) · [文件网格](internal/app/gallery_view_windows.go) · [启动剪辑](internal/app/movie_windows.go) | 小窗口弹层、快捷键冲突、筛选后返回、只加载首页展示的缩略图 |
+| 主题模式、深浅色、跟随系统 | [主题切换](docs/rules/原生界面与交互.md#主题切换) | [模式与同步](internal/app/theme_windows.go) · [共享颜色](internal/widget/widgets_windows.go) · [剪辑配色](internal/movie/theme_windows.go) | 旧配置、打开中的剪辑器、截图和成片颜色 |
 | 全局快捷键、设置、历史文件 | [设置与文件](docs/plan/截图录屏与文件.md#设置与文件) | [快捷键](internal/app/shortcuts_windows.go) · [设置](internal/app/preferences_windows.go) · [图库](internal/app/gallery_windows.go) · [预览](internal/app/preview_windows.go) | 注册失败能回退，旧配置可用，切换文件后只播放当前内容 |
 | 多屏、窗口吸附、选区偏移、底部遮挡 | [三种坐标](docs/arch/捕获与画面.md#三种坐标) | [显示器](internal/desktop/desktop_windows.go) · [窗口扫描](internal/desktop/snap_windows.go) · [框选](internal/picker/picker_windows.go) | 负坐标、混合缩放、任务栏和手动拖选 |
 | 工具栏、画笔、马赛克、长截图 | [截图与长图](docs/plan/截图录屏与文件.md#截图与长图) | [工具栏](internal/picker/toolbar_windows.go) · [笔迹](internal/picker/ink_windows.go) · [拼接](internal/capture/stitch.go) | 鼠标提示不进成图，滚动结束后重新进入编辑 |

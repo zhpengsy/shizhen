@@ -1,6 +1,7 @@
 package picker
 
 import (
+	"bytes"
 	"image"
 	"image/draw"
 	"runtime"
@@ -23,6 +24,41 @@ func button(t *testing.T, v *ui.Tester, e *Editor, key string) {
 		}
 	}
 	t.Fatal("missing toolbar control", key, e.area, e.tool)
+}
+
+func TestPickerTheme(t *testing.T) {
+	src := testkit.Pattern(960, 640)
+	capture := func(dark bool) *image.RGBA {
+		var result Choice
+		e := New(State{Kind: "shot", Copy: true}, src, func(c Choice) error { result = c; return nil }, nil)
+		v := ui.NewTester(e.View, 960, 640)
+		defer v.Close()
+		v.SetDark(dark)
+		v.Drag(widget.Point(60, 60), widget.Point(900, 450))
+		button(t, v, e, "number")
+		button(t, v, e, "color6")
+		v.ClickAt(widget.Point(270, 220))
+		button(t, v, e, "pen")
+		v.Drag(widget.Point(120, 250), widget.Point(432, 339))
+		v.MoveTo(widget.Point(933, 551))
+		img := v.Image()
+		bg := img.RGBAAt(int(e.bar.X+10), int(e.bar.Y+3))
+		if (bg.R < 120) != dark {
+			t.Fatal("wrong toolbar theme", dark, bg)
+		}
+		if dark {
+			testkit.Snapshot(t, "picker-dark", img)
+		}
+		button(t, v, e, "finish")
+		if result.Edited == nil {
+			t.Fatal("no edited image")
+		}
+		return result.Edited
+	}
+	light, dark := capture(false), capture(true)
+	if light.Rect != dark.Rect || !bytes.Equal(light.Pix, dark.Pix) {
+		t.Fatal("interface colors changed the screenshot")
+	}
 }
 
 func TestNativePicker(t *testing.T) {

@@ -245,11 +245,11 @@ func (v *photoView) controls() {
 	ui.Shortcut(ui.Ctrl, ui.KeyEqual, plus)
 	ui.Row().Style(st.Align(st.Center), st.Radius(10), st.Background(widget.Soft), st.Padding(3), st.Gap(2)).Children(func() {
 		button := func(icon, name, tip string, fn func()) {
-			widget.IconButton(icon, tip, fn).Label(name).Style(st.Hover(st.Background(widget.White)))
+			widget.IconButton(icon, tip, fn).Label(name).Style(st.Hover(st.Background(widget.Raised)))
 		}
 		button("scaleDown", "缩小图片", "缩小  Ctrl + -", minus)
 		widget.ClickRow("实际大小", actual).Tooltip("实际大小  Ctrl + 1  ·  双击图片切换").
-			Style(st.Width(51), st.Height(32), st.Hover(st.Background(widget.White))).Children(func() {
+			Style(st.Width(51), st.Height(32), st.Hover(st.Background(widget.Raised))).Children(func() {
 			ui.Text(func() string {
 				if n := v.percent.Get(); n > 0 {
 					return fmt.Sprintf("%d%%", n)

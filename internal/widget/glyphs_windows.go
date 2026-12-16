@@ -2,6 +2,9 @@ package widget
 
 // Vector paths shared by the dashboard, the picker and the floating controls.
 var glyphs = map[string]string{
+	"system":      `<rect x="2" y="4" width="20" height="13" rx="2.5"/><path d="M12 17v4m-5 0h10"/>`,
+	"sun":         `<circle cx="12" cy="12" r="4"/><path d="M12 1.5v2m0 17v2M1.5 12h2m17 0h2M4.6 4.6l1.5 1.5m11.8 11.8 1.5 1.5M4.6 19.4l1.5-1.5M17.9 6.1l1.5-1.5"/>`,
+	"moon":        `<path d="M21 14.2A9.35 9.35 0 0 1 9.8 3 9.3 9.3 0 1 0 21 14.2Z"/>`,
 	"captions":    `<rect x="2" y="4" width="20" height="16" rx="3"/><path d="M5 12h5m4 0h5M5 16h9m3 0h2M9 8h6"/>`,
 	"properties":  `<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14 4v16M17 9h1m-1 3h1"/>`,
 	"library":     `<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>`,

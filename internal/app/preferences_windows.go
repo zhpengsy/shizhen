@@ -12,20 +12,21 @@ import (
 )
 
 type Options struct {
-	GPU         bool   `json:"gpu,omitempty"`
-	ShotArea    string `json:"shotArea"`
-	VideoArea   string `json:"videoArea"`
-	ShotDelay   int    `json:"shotDelay"`
-	VideoDelay  int    `json:"videoDelay"`
-	Format      string `json:"format"`
-	VideoFormat string `json:"videoFormat"`
-	GIFFPS      int    `json:"gifFPS"`
-	Copy        bool   `json:"copy"`
-	ShotCursor  bool   `json:"shotCursor"`
-	VideoCursor bool   `json:"videoCursor"`
-	CloseToTray bool   `json:"closeToTray"`
-	Audio       string `json:"audio"`
-	FPS         int    `json:"fps"`
+	Theme       mygo.ThemeSource `json:"theme,omitempty"`
+	GPU         bool             `json:"gpu,omitempty"`
+	ShotArea    string           `json:"shotArea"`
+	VideoArea   string           `json:"videoArea"`
+	ShotDelay   int              `json:"shotDelay"`
+	VideoDelay  int              `json:"videoDelay"`
+	Format      string           `json:"format"`
+	VideoFormat string           `json:"videoFormat"`
+	GIFFPS      int              `json:"gifFPS"`
+	Copy        bool             `json:"copy"`
+	ShotCursor  bool             `json:"shotCursor"`
+	VideoCursor bool             `json:"videoCursor"`
+	CloseToTray bool             `json:"closeToTray"`
+	Audio       string           `json:"audio"`
+	FPS         int              `json:"fps"`
 }
 
 type config struct {
@@ -44,21 +45,33 @@ func (o *Options) UnmarshalJSON(data []byte) error {
 	if o.ShotArea == "scroll" {
 		o.ShotArea = "region"
 	}
+	if o.Theme != "" {
+		o.Theme = themeSource(o.Theme)
+	}
 	return nil
 }
 
 func (o Options) valid() bool {
 	area := func(v string) bool { return v == "region" || v == "full" }
 	delay := func(n int) bool { return n == 0 || n == 3 || n == 5 || n == 10 }
-	return area(o.ShotArea) && area(o.VideoArea) && delay(o.ShotDelay) && delay(o.VideoDelay) &&
+	return (o.Theme == "" || o.Theme == themeSource(o.Theme)) &&
+		area(o.ShotArea) && area(o.VideoArea) && delay(o.ShotDelay) && delay(o.VideoDelay) &&
 		(o.Format == "png" || o.Format == "jpg") && (o.Audio == "off" || o.Audio == "system" || o.Audio == "mic") &&
 		(o.FPS == 15 || o.FPS == 24 || o.FPS == 30) &&
 		(o.VideoFormat == "" || o.VideoFormat == "mp4" || o.VideoFormat == "gif") &&
 		(o.GIFFPS == 0 || o.GIFFPS == 5 || o.GIFFPS == 10 || o.GIFFPS == 15)
 }
 
-func loadConfig() (config, string, error) {
+func settingsPath() (string, error) {
 	home, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, "settings.json"), nil
+}
+
+func loadConfig() (config, string, error) {
+	path, err := settingsPath()
 	if err != nil {
 		return config{}, "", err
 	}
@@ -70,7 +83,6 @@ func loadConfig() (config, string, error) {
 		ShotArea: "region", VideoArea: "region", VideoDelay: 3, Format: "png", Copy: true, VideoCursor: true, Audio: "off", FPS: 30,
 		CloseToTray: true, VideoFormat: "mp4", GIFFPS: 10,
 	}}
-	path := filepath.Join(home, "settings.json")
 	if data, err := os.ReadFile(path); err == nil {
 		saved := c
 		if json.Unmarshal(data, &saved) == nil && saved.Options.valid() && filepath.IsAbs(saved.Folder) {

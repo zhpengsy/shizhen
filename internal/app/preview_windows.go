@@ -164,7 +164,7 @@ func (d *dashboard) previewNavigation() {
 			arrow := func(icon, label, tip string, delta int) {
 				widget.IconButton(icon, tip, func() { step(delta) }).Label(label).
 					Disabled(i+delta < 0 || i+delta >= len(items)).
-					Style(st.Hover(st.Background(widget.White)), st.Disabled(st.Opacity(.35), st.Cursor(st.CursorDefault)))
+					Style(st.Hover(st.Background(widget.Raised)), st.Disabled(st.Opacity(.35), st.Cursor(st.CursorDefault)))
 			}
 			arrow("left", "上一个文件", "上一个文件  ←", -1)
 			ui.Row().Style(st.Width(56), st.Justify(st.Center)).Children(func() {
@@ -198,7 +198,7 @@ func (d *dashboard) previewView(item media.Item) {
 		ui.Dynamic(func() {
 			d.revision.Get()
 			player, photo := d.player, d.photo
-			ui.Box().Style(st.Grow(1), st.Height(0), st.Radius(12), st.Background(widget.Ink), st.Overflow(st.Clip), st.Align(st.Center), st.Justify(st.Center)).Children(func() {
+			ui.Box().Style(st.Grow(1), st.Height(0), st.Radius(12), st.Background(widget.Pair("#17243d", "#0d1017")), st.Overflow(st.Clip), st.Align(st.Center), st.Justify(st.Center)).Children(func() {
 				if player != nil {
 					ui.Video(player).Fit(ui.Contain).Style(st.Size(st.Fill))
 					ui.Show(func() bool { return player.Err() != nil }, func() {

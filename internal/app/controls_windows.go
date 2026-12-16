@@ -69,7 +69,7 @@ func (s *Studio) controlView() {
 			s.Stop()
 		}
 	})
-	ui.Row().Style(st.Size(st.Fill), st.Align(st.Center), st.Padding(0, 10, 0, 10), st.Gap(8), st.Background(widget.Ink)).Children(func() {
+	ui.Row().Style(st.Size(st.Fill), st.Align(st.Center), st.Padding(0, 9, 0, 9), st.Gap(8), st.Background(widget.Surface), st.BorderWidth(1), st.BorderColor(widget.Stroke)).Children(func() {
 		// Updating the clock or stitched height must not replace a button
 		// between its press and release.
 		type layout struct {
@@ -82,18 +82,22 @@ func (s *Studio) controlView() {
 		}, func(_ layout) {
 			b := s.bar.Peek()
 			keyButton := func(name, tip string, c st.Color, fn func()) {
+				ink, hover := widget.Ink, widget.Pale
+				if c == widget.Blue || c == widget.Coral {
+					ink, hover = widget.White, widget.Pick(c == widget.Blue, st.Hex("#1e51db"), st.Hex("#d9324e"))
+				}
 				widget.ClickRow(tip, fn).Tooltip(tip).Style(st.Size(34), st.Radius(9), st.Background(c),
-					st.Hover(st.Background(st.Hex("#4b6085")))).Children(func() { widget.Glyph(name, 19, widget.White) })
+					st.Hover(st.Background(hover))).Children(func() { widget.Glyph(name, 19, ink) })
 			}
-			bg := st.Hex("#344563")
+			bg := widget.Soft
 			ui.Row().DragWindow().Style(st.Grow(1), st.Height(st.Fill), st.Align(st.Center), st.Gap(7)).Children(func() {
 				if b.Stage != "recording" {
-					widget.Glyph("drag", 15, st.Hex("#9aabc8"))
+					widget.Glyph("drag", 15, widget.Muted)
 				}
 				ui.Box().Style(st.Size(9), st.Radius(6), st.Background(func() st.Color {
 					q := s.bar.Get()
 					if q.Stage == "saving" {
-						return st.Hex("#77b6ff")
+						return widget.Link
 					}
 					return widget.Pick(q.Paused || q.Warning, widget.Amber, widget.Coral)
 				}))
@@ -117,17 +121,19 @@ func (s *Studio) controlView() {
 							t = fmt.Sprintf("%s  %02d:%02d:%02d", widget.Pick(b.Paused, "暂停", t), b.Seconds/3600, b.Seconds/60%60, b.Seconds%60)
 						}
 						return t
-					}).Style(st.TextColor(widget.White), st.FontSize(widget.Pick(b.Stage == "recording", 13, 14)), st.FontWeight(st.Semibold), st.SingleLine(true))
+					}).Style(st.TextColor(widget.Ink), st.FontSize(widget.Pick(b.Stage == "recording", 13, 14)), st.FontWeight(st.Semibold), st.SingleLine(true))
 					if b.Stage == "scroll" {
-						ui.Text(func() string { return s.bar.Get().Hint }).Style(st.SingleLine(true), st.FontSize(12), st.TextColor(func() st.Color { return widget.Pick(s.bar.Get().Warning, widget.Amber, st.Hex("#cdd9f1")) })).Tooltip(func() string { return s.bar.Get().Hint })
+						ui.Text(func() string { return s.bar.Get().Hint }).Style(st.SingleLine(true), st.FontSize(12), st.TextColor(func() st.Color {
+							return widget.Pick(s.bar.Get().Warning, widget.Warning, widget.Muted)
+						})).Tooltip(func() string { return s.bar.Get().Hint })
 					}
 				})
 			})
 			switch b.Stage {
 			case "scroll":
 				if !b.ScrollFull {
-					widget.ClickRow("自动滚动", s.ToggleScroll).Style(st.Height(33), st.Width(74), st.Background(bg), st.Hover(st.Background(widget.Muted))).Children(func() {
-						ui.Text(func() string { return widget.Pick(s.bar.Get().AutoScroll, "暂停滚动", "自动滚动") }).Style(st.TextColor(widget.White), st.FontSize(13))
+					widget.ClickRow("自动滚动", s.ToggleScroll).Style(st.Height(33), st.Width(74), st.Background(bg), st.Hover(st.Background(widget.Pale))).Children(func() {
+						ui.Text(func() string { return widget.Pick(s.bar.Get().AutoScroll, "暂停滚动", "自动滚动") }).Style(st.TextColor(widget.Ink), st.FontSize(13))
 					})
 				}
 				keyButton("close", "取消长截图", bg, s.Stop)
@@ -137,7 +143,7 @@ func (s *Studio) controlView() {
 				keyButton(widget.Pick(b.Paused, "play", "pause"), widget.Pick(b.Paused, "继续录制", "暂停录制")+"  "+b.PauseKey, bg, s.Pause)
 				keyButton("stop", "停止并保存  "+b.StopKey, widget.Coral, s.Stop)
 			case "saving":
-				widget.Glyph("save", 18, widget.White)
+				widget.Glyph("save", 18, widget.Ink)
 			default:
 				keyButton("close", "取消", bg, s.Stop)
 			}

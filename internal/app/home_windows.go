@@ -28,14 +28,14 @@ const (
 )
 
 type homeTool struct {
-	mode, title, icon     string
-	pale, accent, pressed st.Color
+	mode, title, icon            string
+	pale, accent, pressed, label st.Color
 }
 
 var homeTools = [...]homeTool{
-	{"shot", "屏幕截图", "camera", st.Hex("#eaf2ff"), st.Hex("#2860ed"), st.Hex("#194bcc")},
-	{"video", "屏幕录制", "video", st.Hex("#ffefea"), st.Hex("#db3d4b"), st.Hex("#bf2839")},
-	{"edit", "视频剪辑", "split", st.Hex("#f1edff"), st.Hex("#7049db"), st.Hex("#5733bd")},
+	{"shot", "屏幕截图", "camera", widget.Pair("#eaf2ff", "#1b2c49"), st.Hex("#2860ed"), st.Hex("#194bcc"), widget.Link},
+	{"video", "屏幕录制", "video", widget.Pair("#ffefea", "#38252f"), st.Hex("#db3d4b"), st.Hex("#bf2839"), widget.Pair("#db3d4b", "#ff939b")},
+	{"edit", "视频剪辑", "split", widget.Pair("#f1edff", "#2b2547"), st.Hex("#7049db"), st.Hex("#5733bd"), widget.Pair("#7049db", "#b7a3ff")},
 }
 
 func toolHeight(h float32) float32 {
@@ -107,9 +107,9 @@ func (d *dashboard) home() {
 		d.gallery(false)
 		ui.Show(dropping.Get, func() {
 			ui.Column().Style(st.Position(st.Absolute), st.Top(homeTop), st.Right(homeInset), st.Bottom(homeBottom), st.Left(homeInset),
-				st.Align(st.Center), st.Justify(st.Center), st.Gap(12), st.Background(st.RGBA(245, 247, 255, .96)),
+				st.Align(st.Center), st.Justify(st.Center), st.Gap(12), st.Background(st.LightDark(st.RGBA(245, 247, 255, .96), st.RGBA(25, 33, 49, .96))),
 				st.Radius(16), st.BorderWidth(2), st.BorderColor(widget.Blue)).Children(func() {
-				widget.Glyph("import", 36, widget.Blue)
+				widget.Glyph("import", 36, widget.Link)
 				ui.Text("松开鼠标，打开视频或草稿").Style(st.FontSize(18), st.FontWeight(st.Bold))
 				ui.Text("支持单个 MP4 或 SZE 文件").Style(st.TextColor(widget.Muted))
 			})
@@ -167,7 +167,7 @@ func (d *dashboard) toolActions(tool homeTool) {
 	// Keep this anchor mounted while controls inside the popover change.
 	info := ui.Row().Role(ui.RoleButton).Focusable().Style(st.Grow(1), st.Height(0), st.Align(st.Center),
 		st.Padding(0, 0, 0, toolInset+6), st.Cursor(st.CursorPointer), st.Radius(12),
-		st.Hover(st.Background(st.RGBA(255, 255, 255, .22))), st.FocusVisible(st.Background(st.RGBA(255, 255, 255, .6)))).
+		st.Hover(st.Background(st.LightDark(st.RGBA(255, 255, 255, .22), st.RGBA(255, 255, 255, .055)))), st.FocusVisible(st.Background(st.LightDark(st.RGBA(255, 255, 255, .6), st.RGBA(255, 255, 255, .085))))).
 		Draw(func(p *ui.Painter, r ui.Rect) { drawToolArt(p, r, tool.mode) })
 	if editor {
 		info.Label("视频剪辑").Tooltip("打开 MP4 视频或拾帧草稿").OnClick(start)
@@ -179,12 +179,12 @@ func (d *dashboard) toolActions(tool homeTool) {
 			ui.Text(tool.title).Style(st.SingleLine(true), st.FontWeight(st.Bold), st.FontSize(20))
 			summary := ui.Row().Style(st.Align(st.Center), st.Gap(3), st.Height(26))
 			if !editor {
-				summary.Style(st.Radius(7), st.Padding(0, 5, 0, 7), st.Background(st.RGBA(255, 255, 255, .68)), st.Hover(st.Background(widget.White)))
+				summary.Style(st.Radius(7), st.Padding(0, 5, 0, 7), st.Background(st.LightDark(st.RGBA(255, 255, 255, .68), st.RGBA(0, 0, 0, .19))), st.Hover(st.Background(widget.Surface)))
 			}
 			summary.Children(func() {
-				ui.Text(func() string { return toolSummary(tool.mode, d.options.Get()) }).Style(st.TextColor(st.Hex("#495873")), st.FontSize(13), st.SingleLine(true))
+				ui.Text(func() string { return toolSummary(tool.mode, d.options.Get()) }).Style(st.TextColor(widget.Pair("#495873", "#c2cce1")), st.FontSize(13), st.SingleLine(true))
 				if !editor {
-					widget.Glyph("down", 15, tool.accent)
+					widget.Glyph("down", 15, tool.label)
 				}
 			})
 		})
@@ -192,9 +192,9 @@ func (d *dashboard) toolActions(tool homeTool) {
 	if !editor {
 		ui.Popover(info, open, func(panel ui.Element) {
 			panel.Label(options).Style(st.Width(326), st.Radius(13), st.Padding(8, 16, 8, 16), st.Gap(0),
-				st.Background(widget.White), st.BorderColor(widget.Stroke), st.Shadow(st.BoxShadow{Y: 5, Blur: 22, Color: st.RGBA(16, 32, 66, .18)}))
+				st.Background(widget.Surface), st.BorderColor(widget.Stroke), st.Shadow(st.BoxShadow{Y: 5, Blur: 22, Color: st.RGBA(16, 32, 66, .18)}))
 			ui.Row().Style(st.Height(34), st.Align(st.Center), st.Gap(7)).Children(func() {
-				widget.Glyph(tool.icon, 18, tool.accent)
+				widget.Glyph(tool.icon, 18, tool.label)
 				sectionTitle(options)
 				if tool.mode == "video" {
 					ui.Show(func() bool { return d.options.Get().VideoFormat == "gif" }, func() {
@@ -244,7 +244,7 @@ func (d *dashboard) recordingPanel(tool homeTool) {
 			phase := d.recording.Get()
 			status := widget.Pick(phase == recPaused, "已暂停", widget.Pick(phase == recSaving, "保存中", "录制中"))
 			return status + " · " + strings.ToUpper(d.options.Get().VideoFormat)
-		}).Style(st.FontSize(13), st.Height(26), st.TextColor(widget.Pick(shot, widget.Muted, tool.accent)), st.SingleLine(true))
+		}).Style(st.FontSize(13), st.Height(26), st.TextColor(widget.Pick(shot, widget.Muted, tool.label)), st.SingleLine(true))
 	})
 	ui.Row().Style(st.Height(toolButton), st.Margin(0, toolInset, 0, toolInset), st.Gap(6)).Children(func() {
 		ui.DynamicOn(d.recording.Get, func(phase recordingPhase) {
@@ -258,9 +258,9 @@ func (d *dashboard) recordingPanel(tool homeTool) {
 			}
 			paused := phase == recPaused
 			widget.ClickRow(widget.Pick(paused, "继续录制", "暂停录制"), d.s.Pause).Style(st.Height(st.Fill), st.Width(62), st.Gap(4),
-				st.Radius(10), st.Background(widget.White), st.Hover(st.Background(st.Hex("#ffded9")))).Children(func() {
-				widget.Glyph(widget.Pick(paused, "play", "pause"), 15, tool.accent)
-				ui.Text(widget.Pick(paused, "继续", "暂停")).Style(st.TextColor(tool.accent), st.FontSize(13))
+				st.Radius(10), st.Background(widget.Surface), st.Hover(st.Background(widget.CloseHover))).Children(func() {
+				widget.Glyph(widget.Pick(paused, "play", "pause"), 15, tool.label)
+				ui.Text(widget.Pick(paused, "继续", "暂停")).Style(st.TextColor(tool.label), st.FontSize(13))
 			})
 			widget.ClickRow("停止并保存", d.s.Stop).Style(st.Height(st.Fill), st.Grow(1), st.Gap(4), st.Radius(10),
 				st.Background(tool.accent), st.Hover(st.Background(tool.pressed))).Children(func() {

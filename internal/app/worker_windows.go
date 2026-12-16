@@ -23,6 +23,11 @@ import (
 
 func runHelper(capture captureFunc) bool {
 	if len(os.Args) >= 2 && os.Args[1] == worker.Editor {
+		// Resolve the shared settings before the editor sets its own app name.
+		mygo.App.SetName(appName)
+		if path, err := settingsPath(); err == nil {
+			mygo.App.WhenReady(func() { followEditorTheme(path) })
+		}
 		movie.Run(os.Args[2:])
 		return true
 	}
@@ -76,7 +81,7 @@ func runHelper(capture captureFunc) bool {
 	mygo.App.OnBeforeQuit(s.beforeQuit)
 	var result Result
 	mygo.App.WhenReady(func() {
-		mygo.Theme.SetSource(mygo.ThemeLight)
+		mygo.Theme.SetSource(themeSource(req.Options.Theme))
 		s.bar = ui.NewSignal(&controlState{})
 		// Let MyGo prepare D3D on the small controller while we read the
 		// screen. Otherwise the first desktop-sized frame is drawn twice.

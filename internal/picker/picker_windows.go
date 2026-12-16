@@ -134,7 +134,7 @@ func (e *Editor) View() {
 			}
 			r := f.rect
 			style := st.Of(st.Position(st.Absolute), st.Left(r.X), st.Top(r.Y), st.Width(r.W),
-				st.BorderWidth(1), st.BorderColor(widget.Blue), st.Background(widget.White), st.Radius(5))
+				st.BorderWidth(1), st.BorderColor(widget.Blue), st.Background(widget.Surface), st.Radius(5))
 			if f.kind == "text" {
 				text := ui.TextArea(f.value).Lines(1, 6).Placeholder("输入文字")
 				text.OnTextKey(func(k ui.TextKey) bool {
@@ -156,7 +156,14 @@ func (e *Editor) View() {
 					m := e.marks[f.index]
 					weight, ink = m.weight, m.color
 				}
-				text.Style(style, st.FontSize([3]int{17, 24, 34}[weight]), st.TextColor(widget.Pick(ink == colors[6], widget.Ink, ink)),
+				// Show the actual ink even when it matches the current surface.
+				background := widget.Surface
+				if ink == colors[6] {
+					background = widget.Navy
+				} else if ink == colors[7] {
+					background = widget.White
+				}
+				text.Style(style, st.Background(background), st.FontSize([3]int{17, 24, 34}[weight]), st.TextColor(ink),
 					st.FontWeight(st.Semibold), st.Padding(4)).AutoFocus()
 			} else {
 				t := ui.TextInput(f.value).OnSubmit(func() { e.endInput(true) })
@@ -819,7 +826,7 @@ func (e *Editor) drag(ev ui.PointerEvent) {
 func (e *Editor) paint(p *ui.Painter, r ui.Rect) {
 	e.layout(r, p.Scale())
 	e.targets = e.targets[:0]
-	p.Fill(r, widget.Ink, 0)
+	p.Fill(r, widget.Navy, 0)
 	choice := e.area
 	if choice.Empty() {
 		choice = e.hover
@@ -896,7 +903,7 @@ func (e *Editor) paint(p *ui.Painter, r ui.Rect) {
 		if e.long {
 			b.Y += 44
 		}
-		p.Fill(b, widget.Ink, 8)
+		p.Fill(b, widget.Navy, 8)
 		widget.Label(p, b, t, 13, widget.White, true)
 	}
 }

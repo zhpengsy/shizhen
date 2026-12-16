@@ -122,6 +122,9 @@ func TestControls(t *testing.T) {
 	v := ui.NewTester(s.controlView, 258, 54)
 	defer v.Close()
 	testkit.Snapshot(t, "record", v.Image())
+	v.SetDark(true)
+	testkit.Snapshot(t, "record-dark", v.Image())
+	v.SetDark(false)
 	s.bar.Set(&controlState{Stage: "recording", Kind: "video", GIF: true, Seconds: 77})
 	v.Frame()
 	if !v.HasText("00:01:17") {

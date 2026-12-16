@@ -144,6 +144,9 @@ func (d *dashboard) result(out Result) {
 
 func (d *dashboard) save(o Options) {
 	if d.check(d.s.Configure(o)) {
+		if d.s.main != nil && themeSource(o.Theme) != themeSource(d.options.Peek().Theme) {
+			mygo.Theme.SetSource(themeSource(o.Theme))
+		}
 		d.options.Set(o)
 	} else {
 		d.revision.Set(d.revision.Peek() + 1)
@@ -152,7 +155,7 @@ func (d *dashboard) save(o Options) {
 
 func (d *dashboard) view() {
 	ui.Shortcut(0, ui.KeyEscape, d.back)
-	ui.Column().Style(st.Size(st.Fill), st.Background(widget.White), st.TextColor(widget.Ink), st.FontSize(14)).Children(func() {
+	ui.Column().Style(st.Size(st.Fill), st.Background(widget.Surface), st.TextColor(widget.Ink), st.FontSize(14)).Children(func() {
 		ui.DynamicOn(d.page.Get, func(page string) {
 			if page == "sleep" {
 				return
@@ -179,7 +182,7 @@ func (d *dashboard) view() {
 		})
 		ui.Show(func() bool { return d.toast.Get() != "" }, func() {
 			ui.Row().Style(st.Position(st.Absolute), st.Bottom(22), st.Left(28), st.Right(28), st.Justify(st.Center)).Children(func() {
-				ui.Text(d.toast).Style(st.MaxWidth(555), st.TextColor(widget.White), st.Background(widget.Ink), st.Radius(9), st.Padding(9, 15, 9, 15))
+				ui.Text(d.toast).Style(st.MaxWidth(555), st.TextColor(widget.White), st.Background(widget.Pair("#17243d", "#36425b")), st.Radius(9), st.Padding(9, 15, 9, 15))
 			})
 		})
 	})
@@ -198,8 +201,8 @@ func (d *dashboard) header(page string) {
 				ui.Text(appName).Style(st.FontWeight(st.Bold), st.FontSize(21))
 			} else {
 				widget.ClickRow("返回", d.back).Tooltip("返回  Esc").Style(st.Height(34), st.Padding(0, 10, 0, 10)).Children(func() {
-					widget.Glyph("left", 17, widget.Blue)
-					ui.Text("返回").Style(st.FontSize(14), st.TextColor(widget.Blue))
+					widget.Glyph("left", 17, widget.Link)
+					ui.Text("返回").Style(st.FontSize(14), st.TextColor(widget.Link))
 				})
 				ui.Box().DragWindow().Style(st.Grow(1), st.Height(st.Fill))
 			}
@@ -233,7 +236,7 @@ func (d *dashboard) header(page string) {
 			}
 			widget.IconButton("minimize", "最小化", func() { w.Minimize() })
 			widget.IconButton("maximize", "最大化或还原", func() { w.ToggleMaximize() }).MaximizeButton()
-			widget.IconButton("close", "关闭", func() { w.Close() }).Style(st.Hover(st.Background(st.Hex("#ffe5ec"))))
+			widget.IconButton("close", "关闭", func() { w.Close() }).Style(st.Hover(st.Background(widget.CloseHover)))
 		})
 	})
 }

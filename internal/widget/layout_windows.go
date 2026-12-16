@@ -9,13 +9,13 @@ func Segments(active string, ids, titles []string, set func(string)) {
 	ui.Row().Style(st.Background(Soft), st.Padding(3), st.Gap(2), st.Radius(8)).Children(func() {
 		for i, id := range ids {
 			selected := id == active
-			c := Pick(selected, Blue, Muted)
+			c := Pick(selected, Link, Muted)
 			el := ClickRow(titles[i], func() { set(id) }).Style(st.Height(27), st.Padding(0, 9, 0, 9))
 			if len(ids) == 2 {
 				el.Style(st.Width(74))
 			}
 			if selected {
-				el.Style(st.Background(White), st.Hover(st.Background(White)),
+				el.Style(st.Background(Raised), st.Hover(st.Background(Raised)),
 					st.Shadow(st.BoxShadow{Y: 1, Blur: 4, Color: st.RGBA(35, 56, 103, .14)}))
 			}
 			el.Children(func() {
@@ -34,7 +34,7 @@ func Dropdown(title, cur string, ids, names []string, fn func(string)) {
 			}
 		}
 		return val
-	}).Label(title).Style(st.Width(108), st.Height(30), st.FontSize(13), st.BorderWidth(0), st.Background(White))
+	}).Label(title).Style(st.Width(108), st.Height(30), st.FontSize(13), st.BorderWidth(0), st.Background(Surface), st.TextColor(Ink))
 	ui.Watch(selected.Get, func(v, _ string) { fn(v) })
 }
 

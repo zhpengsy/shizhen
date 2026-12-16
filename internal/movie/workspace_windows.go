@@ -85,7 +85,7 @@ func (m *movieEditor) header() {
 						m.busy.Set("正在取消…")
 						m.cancel()
 					}
-				}).Style(st.Width(104), st.Background(cutDanger), st.Hover(st.Background(st.Hex("#a7293c"))))
+				}).Style(st.Width(104), st.Background(st.Hex("#c7344e")), st.Hover(st.Background(st.Hex("#a7293c"))))
 			} else {
 				cutPrimary("export", "导出", "导出 MP4 视频或 GIF 动图  Ctrl + E", m.openExport).Style(st.Width(92)).Disabled(m.unavailable)
 			}
@@ -93,7 +93,7 @@ func (m *movieEditor) header() {
 		cutDivider()
 		cutButton("minimize", "", "最小化", func() { m.win.Minimize() })
 		cutButton("maximize", "", "最大化或还原", func() { m.win.ToggleMaximize() }).MaximizeButton()
-		cutButton("close", "", "关闭剪辑", func() { m.win.Close() }).Style(st.Hover(st.Background(st.Hex("#ffebef"))))
+		cutButton("close", "", "关闭剪辑", func() { m.win.Close() }).Style(st.Hover(st.Background(widget.CloseHover)))
 	})
 }
 

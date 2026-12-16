@@ -227,12 +227,12 @@ func (s *movieStrip) drawLanes(p *ui.Painter, r ui.Rect) {
 	for row, l := range s.lanes[first : first+rows] {
 		y := r.Y + laneTop + float32(row)*laneHeight
 		track := widget.Box(r.X+stripEdge, y, s.span(), laneHeight-5)
-		base, accent, tag := st.Hex("#eee7ff"), cutStrong, "字幕"
+		base, accent, tag := cutTextTrack, cutStrong, "字幕"
 		switch l.kind {
 		case "image":
-			base, accent, tag = st.Hex("#ffead4"), st.Hex("#a6510a"), "图片"
+			base, accent, tag = cutImageTrack, cutImageInk, "图片"
 		case "music":
-			base, accent, tag = st.Hex("#cdf5e9"), cutTeal, "配乐"
+			base, accent, tag = cutMusicTrack, cutTeal, "配乐"
 		}
 		drawTrackLabel(p, r.X, y, track.H, l.kind, tag, accent)
 		p.Clip(track, 4, func() {
@@ -265,7 +265,7 @@ func (s *movieStrip) drawLanes(p *ui.Painter, r ui.Rect) {
 					text := ""
 					if k == musicKey {
 						text = filepath.Base(s.m.project.Music.Path)
-						s.drawWave(p, r, b, off, st.Hex("#31af93"))
+						s.drawWave(p, r, b, off, cutMusicWave)
 					} else {
 						item := s.m.project.Items[k]
 						text = item.Value

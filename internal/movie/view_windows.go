@@ -390,7 +390,7 @@ func (m *movieEditor) timelineTools() {
 					cutButton(widget.Pick(playing, "pause", "play"), widget.Pick(playing, "暂停", "预览"), "播放或暂停选中区间  空格", m.toggle).Label("预览区间").Disabled(wait)
 				})
 				cutButton("export", "导出", "只导出选中的区间  Ctrl + E", m.openExport).Label("导出区间").Style(st.Background(cutSelected)).Disabled(wait)
-				editorButton("trash", "删除区间", "删除橙色选区  Delete", cutDanger, func() { m.action("delete") }).Style(st.Background(st.Hex("#ffebef"))).Disabled(func() bool {
+				editorButton("trash", "删除区间", "删除橙色选区  Delete", cutDanger, func() { m.action("delete") }).Style(st.Background(widget.CloseHover)).Disabled(func() bool {
 					sel := m.strip.selection.Get()
 					return !m.strip.marked.Get() || sel.hi-sel.lo >= m.strip.total
 				})
@@ -406,7 +406,7 @@ func (m *movieEditor) timelineTools() {
 					}
 					return movieTime(sel.lo) + "  –  " + movieTime(sel.hi) + "     ·     " + length
 				}).Style(st.SingleLine(true), st.FontSize(12), st.FontWeight(st.Semibold), st.TextColor(cutWarning),
-					st.Margin(0, 6, 0, 6), st.Background(st.Hex("#fff0db")), st.Padding(5, 10, 5, 10), st.Radius(6))
+					st.Margin(0, 6, 0, 6), st.Background(widget.Pair("#fff0db", "#513623")), st.Padding(5, 10, 5, 10), st.Radius(6))
 				return
 			}
 			tab, k := m.tab.Get(), m.canvas.item.Get()
@@ -426,7 +426,7 @@ func (m *movieEditor) timelineTools() {
 			cutButton("trimStart", "设为开头", "裁掉当前"+name+"左侧  I", func() { m.action("in") }).Disabled(!slice)
 			cutButton("trimEnd", "设为结尾", "裁掉当前"+name+"右侧  O", func() { m.action("out") }).Disabled(!slice)
 			cutDivider()
-			cutButton("trash", "删除"+name, "删除选中内容  Delete", func() { m.action("delete") }).Style(st.Hover(st.Background(st.Hex("#ffe7ec")))).Disabled(!remove)
+			cutButton("trash", "删除"+name, "删除选中内容  Delete", func() { m.action("delete") }).Style(st.Hover(st.Background(widget.CloseHover))).Disabled(!remove)
 		})
 		widget.Spacer()
 		option("link", "联动", "字幕和图片跟随视频剪辑，背景音乐连续播放", m.toggleLink, m.link.Get)
@@ -448,7 +448,7 @@ func (m *movieEditor) status() {
 			showFile := false
 			switch {
 			case busy != "":
-				icon, tint = "timer", cutAccent
+				icon, tint = "timer", cutStrong
 				note = busy + "  " + note
 			case m.dropping.Get():
 				icon, tint, note = "import", cutStrong, "松开导入 MP4，或在播放头处添加一张图片或一首配乐"

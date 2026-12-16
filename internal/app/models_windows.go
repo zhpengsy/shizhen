@@ -83,7 +83,7 @@ func (d *dashboard) modelSettings() {
 	refresh := ui.NewSignal(0)
 	ui.ScrollView().Style(st.Grow(1), st.Padding(6, 32, 20, 32), st.Gap(10)).Children(func() {
 		ui.Row().Style(st.Align(st.Center), st.Gap(8)).Children(func() {
-			widget.Glyph("captions", 20, widget.Blue)
+			widget.Glyph("captions", 20, widget.Link)
 			sectionTitle("离线字幕识别")
 			widget.Spacer()
 			widget.ActionButton("刷新", "", false, func() { refresh.Set(refresh.Peek() + 1); removing.Set(-1) })
@@ -109,7 +109,7 @@ func (d *dashboard) modelSettings() {
 					ui.Column().Style(st.Width(0), st.Grow(1), st.Gap(7)).Children(func() {
 						ui.Row().Style(st.Gap(10), st.Align(st.Center)).Children(func() {
 							ui.Text(c.Name()).Style(st.FontWeight(st.Semibold), st.FontSize(15))
-							ui.Text(state).Style(st.FontSize(12), st.TextColor(widget.Pick(installed, st.Hex("#087d70"), widget.Muted)))
+							ui.Text(state).Style(st.FontSize(12), st.TextColor(widget.Pick(installed, widget.Success, widget.Muted)))
 						})
 						hint := map[speech.Component]string{speech.Engine: "whisper.cpp 1.8.4 · Windows x64", speech.Base: "更小更快，适合清晰的讲解", speech.Small: "更注重准确度，适合长视频"}[c]
 						ui.Text(hint+"  ·  "+c.Size()).Style(st.SingleLine(true), st.FontSize(12), st.TextColor(widget.Muted)).Tooltip(c.Filename())
@@ -139,7 +139,7 @@ func (d *dashboard) modelSettings() {
 						widget.IconButton("external", "浏览器下载 "+c.Filename(), func() { d.check(mygo.Shell.OpenExternal(c.URL())) })
 						widget.ClickRow("导入"+c.Name(), func() { d.installModel(c, true) }).Tooltip("导入 "+c.Filename()).Style(st.Height(34), st.Padding(0, 9, 0, 9)).Children(func() { ui.Text("导入").Style(st.FontSize(13)) })
 						if installed {
-							widget.ClickRow("删除"+c.Name(), func() { removing.Set(int(c)) }).Style(st.Height(34), st.Padding(0, 10, 0, 10)).Children(func() { ui.Text("删除").Style(st.TextColor(st.Hex("#c7344e")), st.FontSize(13)) })
+							widget.ClickRow("删除"+c.Name(), func() { removing.Set(int(c)) }).Style(st.Height(34), st.Padding(0, 10, 0, 10)).Children(func() { ui.Text("删除").Style(st.TextColor(widget.Danger), st.FontSize(13)) })
 						} else {
 							widget.ClickRow("下载"+c.Name(), func() { removing.Set(-1); d.installModel(c, false) }).Style(st.Height(34), st.Width(72), st.Background(widget.Blue), st.Hover(st.Background(st.Hex("#174dd8")))).Children(func() { ui.Text("下载").Style(st.TextColor(widget.White)) })
 						}
@@ -148,7 +148,7 @@ func (d *dashboard) modelSettings() {
 			})
 		}
 		ui.Row().Style(st.Gap(8), st.Align(st.Center)).Children(func() {
-			ui.Show(func() bool { return m.active.Get() >= 0 }, func() { ui.Spinner().Style(st.Size(16), st.TextColor(widget.Blue)) })
+			ui.Show(func() bool { return m.active.Get() >= 0 }, func() { ui.Spinner().Style(st.Size(16), st.TextColor(widget.Link)) })
 			ui.Text(func() string {
 				if msg := m.status.Get(); msg != "" {
 					return msg

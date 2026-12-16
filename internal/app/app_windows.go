@@ -22,6 +22,7 @@ import (
 	"jietuluping/internal/picker"
 	"jietuluping/internal/pin"
 	"jietuluping/internal/release"
+	"jietuluping/internal/widget"
 )
 
 const appName = release.Name
@@ -116,7 +117,7 @@ func (s *Studio) setup() {
 	if _, specified := os.LookupEnv("MYGO_GPU"); !specified && !s.cfg.Options.GPU {
 		_ = os.Setenv("MYGO_GPU", "0")
 	}
-	mygo.Theme.SetSource(mygo.ThemeLight)
+	mygo.Theme.SetSource(themeSource(s.cfg.Options.Theme))
 	s.desk = newDashboard(s)
 	s.bar = ui.NewSignal(&controlState{})
 	// Closing the last native surface should leave the tray and shortcuts live.
@@ -154,7 +155,7 @@ func (s *Studio) ensureMain() {
 	s.main = mygo.NewWindow(mygo.WindowOptions{
 		Title: appName, Width: homeWidth, Height: homeHeight, MinWidth: homeMinWidth, MinHeight: homeMinHeight,
 		TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 48, HideWindowButtons: true,
-		BackgroundColor: "#ffffff", Hidden: true, Content: ui.View(s.desk.view),
+		BackgroundColor: widget.SurfaceBackground, Hidden: true, Content: ui.View(s.desk.view),
 	})
 	icon := assets.Icon()
 	_ = s.main.SetIcon(icon)
@@ -171,7 +172,7 @@ func (s *Studio) ensureTools() {
 	s.tools = mygo.NewWindow(mygo.WindowOptions{
 		Title: appName + " · 捕获", Width: 260, Height: 52, Frameless: true, Hidden: true,
 		DisableResize: true, DisableMaximize: true, DisableMinimize: true, AlwaysOnTop: true,
-		DisableShadow: true, SkipTaskbar: true, BackgroundColor: "#17243D", Content: ui.View(s.controlView),
+		DisableShadow: true, SkipTaskbar: true, BackgroundColor: widget.SurfaceBackground, Content: ui.View(s.controlView),
 	})
 	icon := assets.Icon()
 	_ = s.tools.SetIcon(icon)

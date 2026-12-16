@@ -7,26 +7,43 @@ import (
 	"jietuluping/internal/widget"
 )
 
-// The editor shares the launcher's paper and ink colors. Only video pixels
-// and the letterbox use a dark surround, including in theater mode.
-const editorBackground = "#eff1f7"
+// Window chrome and timeline tracks follow the app. Movie frames and
+// exported title colors always keep their actual pixel values.
+const editorBackground = "light-dark(#eff1f7, #10131b)"
 
 var (
-	cutBase     = st.Hex(editorBackground)
-	cutPanel    = widget.White
-	cutTile     = st.Hex("#f3f5fa")
-	cutLine     = st.Hex("#e2e6f0")
-	cutHover    = st.Hex("#eaedf6")
-	cutDim      = st.Hex("#63708a")
+	cutBase     = widget.Pair("#eff1f7", "#10131b")
+	cutPanel    = widget.Pair("#ffffff", "#1a1f2b")
+	cutTile     = widget.Pair("#f3f5fa", "#252c3b")
+	cutLine     = widget.Pair("#e2e6f0", "#333c4f")
+	cutHover    = widget.Pair("#eaedf6", "#313a4e")
+	cutDim      = widget.Pair("#63708a", "#afbbd1")
 	cutInk      = widget.Ink
-	cutAccent   = st.Hex("#7049db")
-	cutStrong   = st.Hex("#6036c6")
-	cutSelected = st.Hex("#ede8ff")
-	cutStage    = st.Hex("#131522")
-	cutTeal     = st.Hex("#087d70")
-	cutWarning  = st.Hex("#99510b")
-	cutDanger   = st.Hex("#c7344e")
-	cutHead     = st.Hex("#ef395b")
+	cutAccent   = widget.Pair("#7049db", "#7852e3")
+	cutPressed  = widget.Pair("#6036c6", "#6944d6")
+	cutStrong   = widget.Pair("#6036c6", "#c1a9ff")
+	cutSelected = widget.Pair("#ede8ff", "#3d3164")
+	cutStage    = widget.Pair("#131522", "#0b0d14")
+	cutTeal     = widget.Success
+	cutWarning  = widget.Warning
+	cutDanger   = widget.Danger
+	cutHead     = widget.Pair("#ef395b", "#ff506f")
+	cutHeadEdge = st.LightDark(st.RGBA(255, 255, 255, .8), st.RGBA(14, 18, 25, .85))
+
+	cutRuler      = widget.Pair("#bbc4d8", "#4f5d79")
+	cutScroll     = widget.Pair("#d3daea", "#43516a")
+	cutVideo      = widget.Pair("#e6eeff", "#1f2d47")
+	cutVideoEdge  = widget.Pair("#c3d6fc", "#3b5178")
+	cutVideoTitle = widget.Pair("#dae7ff", "#253859")
+	cutVideoInk   = widget.Pair("#2c4d8f", "#a7c6ff")
+	cutAudio      = widget.Pair("#dce7ff", "#1c2a45")
+	cutWave       = widget.Pair("#4475cc", "#77a6fd")
+	cutQuiet      = widget.Pair("#96a4bc", "#627592")
+	cutTextTrack  = widget.Pair("#eee7ff", "#372d56")
+	cutImageTrack = widget.Pair("#ffead4", "#493326")
+	cutImageInk   = widget.Pair("#a6510a", "#ffc387")
+	cutMusicTrack = widget.Pair("#cdf5e9", "#173b3c")
+	cutMusicWave  = widget.Pair("#31af93", "#41cfb0")
 )
 
 func editorButton(icon, title, tip string, ink st.Color, fn func()) ui.Element {
@@ -55,7 +72,7 @@ func cutButton(icon, title, tip string, fn func()) ui.Element {
 
 func cutPrimary(icon, title, tip string, fn func()) ui.Element {
 	return editorButton(icon, title, tip, widget.White, fn).Style(st.Background(cutAccent),
-		st.FocusVisible(st.Background(cutStrong)), st.Hover(st.Background(cutStrong)))
+		st.FocusVisible(st.Background(cutPressed)), st.Hover(st.Background(cutPressed)))
 }
 
 func cutDivider() {

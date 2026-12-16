@@ -131,6 +131,6 @@ func (s *movieStrip) splitter() {
 				s.drag = ""
 			}
 		}).Children(func() {
-		ui.Box().Style(st.Size(44, 3), st.Radius(2), st.Background(st.Hex("#c2c9da")), st.GroupHover(st.Background(cutAccent)))
+		ui.Box().Style(st.Size(44, 3), st.Radius(2), st.Background(cutRuler), st.GroupHover(st.Background(cutAccent)))
 	})
 }

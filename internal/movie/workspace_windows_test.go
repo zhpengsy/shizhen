@@ -15,6 +15,30 @@ import (
 	"jietuluping/internal/testkit"
 )
 
+func TestMovieTheme(t *testing.T) {
+	m, v := editWorkspace(t)
+	v.Key(0, ui.KeyT)
+	v.Type("保留输入")
+	before := m.project.Snapshot()
+	v.SetDark(true)
+	if !v.Focused("字幕文字") || v.Image().RGBAAt(3, 3).R > 80 || !before.SameContent(m.project.Snapshot()) {
+		t.Fatal("theme change reset the editor")
+	}
+	v.Type("内容")
+	v.Key(0, ui.KeyEnter)
+	if len(m.project.Items) != 2 || m.project.Items[1].Value != "保留输入内容" {
+		t.Fatal("lost caption", m.project.Items)
+	}
+	v.Resize(824, 581)
+	v.Frame()
+	testkit.Snapshot(t, "movie-compact-dark", v.Image())
+	movieClick(t, v, "导出")
+	v.SetDark(false)
+	if !m.exportOpen.Peek() || !v.HasText("导出 MP4") {
+		t.Fatal("theme change dismissed the modal")
+	}
+}
+
 func TestMoviePanels(t *testing.T) {
 	m, v := editWorkspace(t)
 	width := func() float32 {

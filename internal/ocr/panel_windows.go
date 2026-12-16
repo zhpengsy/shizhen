@@ -44,7 +44,7 @@ func (p *Panel) View() {
 	p.notice = ui.NewSignal("")
 	// Only the narrow outside margin drags the window. Leave the entire
 	// text area available for selection, including the first and last lines.
-	ui.Box().DragWindow().Style(st.Size(st.Fill), st.Padding(6), st.Background(widget.White),
+	ui.Box().DragWindow().Style(st.Size(st.Fill), st.Padding(6), st.Background(widget.Surface),
 		st.BorderWidth(1), st.BorderColor(func() st.Color { return widget.Pick(p.notice.Get() == "", widget.Stroke, widget.Coral) }),
 		st.Radius(8), st.Overflow(st.Clip), st.Cursor(st.CursorMove)).Children(func() {
 		p.field = ui.TextAreaBase(ui.NewSignal(p.text)).ReadOnly(true)
@@ -160,7 +160,7 @@ func newOCRWindow(parent *mygo.Window, anchor image.Rectangle, text string, done
 	w = mygo.NewWindow(mygo.WindowOptions{
 		Title: release.Name + " · 识别文字", Parent: parent, Modal: true, Frameless: true, Hidden: true, SkipTaskbar: true,
 		Width: 240, Height: 96, DisableResize: true, DisableMinimize: true, DisableMaximize: true,
-		AlwaysOnTop: parent.IsAlwaysOnTop(), BackgroundColor: "#ffffff", CornerRadius: 8, Content: ui.View(p.View),
+		AlwaysOnTop: parent.IsAlwaysOnTop(), BackgroundColor: widget.SurfaceBackground, CornerRadius: 8, Content: ui.View(p.View),
 	})
 	if err := desktop.PlacePixelWindow(w, r, "识别文字"); err != nil {
 		w.Destroy()
