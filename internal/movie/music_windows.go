@@ -143,10 +143,10 @@ func (m *movieEditor) musicPanel() {
 	bg := m.project.Music
 
 	if bg.Path != "" {
-		ui.Text(filepath.Base(bg.Path)).Style(st.TextColor(cutLight), st.Padding(10), st.Background(cutTile), st.Radius(7), st.SingleLine(true)).Tooltip(bg.Path)
+		ui.Text(filepath.Base(bg.Path)).Style(st.TextColor(cutInk), st.Padding(10), st.Background(cutTile), st.Radius(7), st.SingleLine(true)).Tooltip(bg.Path)
 		m.volume(bg.Volume, true)
 	}
-	cutButton("music", widget.Pick(bg.Path == "", "添加音乐", "更换音乐"), "MP3、WAV、M4A", m.chooseMusic).Style(st.Background(widget.Pick(bg.Path == "", widget.Blue, cutTile)), st.Width(st.Fill))
+	cutPrimary("music", widget.Pick(bg.Path == "", "添加音乐", "更换音乐"), "MP3、WAV、M4A", m.chooseMusic).Style(st.Width(st.Fill))
 	cutRule()
 	if bg.Path != "" {
 		m.musicFades(bg)

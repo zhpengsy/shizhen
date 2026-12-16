@@ -233,7 +233,9 @@ func (s *movieStrip) loadBatch(keys []movieFrame, read func(thumbnailRequest) *u
 				continue
 			}
 			if len(s.order) >= 128 {
-				delete(s.cache, s.order[0])
+				old := s.order[0]
+				delete(s.cache, old)
+				s.m.library.refreshCover(old.path)
 				s.order = s.order[1:]
 			}
 			s.order = append(s.order, k)
@@ -242,6 +244,7 @@ func (s *movieStrip) loadBatch(keys []movieFrame, read func(thumbnailRequest) *u
 			} else {
 				s.cache[k] = movieBitmap(frames[i])
 			}
+			s.m.library.refreshCover(k.path)
 		}
 		s.loading = false
 		s.repaint()

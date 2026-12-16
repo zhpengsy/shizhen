@@ -15,6 +15,14 @@ func (s *movieStrip) cancelDrag() {
 	if s.drag == "" {
 		return
 	}
+	if s.drag == "zoom" {
+		s.drag = ""
+		s.zoom = s.oldZoom
+		s.scroll(s.oldOffset)
+		s.zoomDial.Repaint()
+		s.repaint()
+		return
+	}
 	if s.drag == "height" {
 		s.drag = ""
 		s.height.Set(s.oldHeight)
@@ -127,7 +135,7 @@ func (s *movieStrip) drawGuide(p *ui.Painter, r ui.Rect) {
 		text = fmt.Sprintf("移到第 %d 段", s.target+1)
 	}
 	x += r.X
-	accent := st.Hex("#6bdfc6")
+	accent := cutTeal
 	p.Fill(widget.Box(x-1, r.Y+20, 2, s.barY()-27), accent, 0)
 	b := widget.Box(widget.Clamp(x-48, r.X, r.X+r.W-96), r.Y, 96, 21)
 	p.Fill(b, accent, 4)

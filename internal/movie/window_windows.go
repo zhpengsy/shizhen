@@ -33,12 +33,15 @@ func ChooseFiles(parent *mygo.Window, multiple bool) ([]string, error) {
 	})
 }
 
+// CanOpen checks the same startup formats in the launcher and the editor.
+// The editor opens the file and reports any read or decoding error.
+func CanOpen(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	return filepath.IsAbs(path) && (ext == ".mp4" || ext == draftExt)
+}
+
 func Run(args []string) {
-	if len(args) != 2 || !filepath.IsAbs(args[0]) || !filepath.IsAbs(args[1]) {
-		return
-	}
-	ext := strings.ToLower(filepath.Ext(args[1]))
-	if ext != ".mp4" && ext != draftExt {
+	if len(args) != 2 || !filepath.IsAbs(args[0]) || !CanOpen(args[1]) {
 		return
 	}
 	mygo.App.SetName(windowTitle)
@@ -88,6 +91,7 @@ type movieEditor struct {
 	musicPath                           string
 	typing                              bool
 	theater, help, exportOpen, dropping *ui.Signal[bool]
+	propertiesOpen                      *ui.Signal[bool]
 	exportFolder                        string
 	exportGIF                           bool
 	projectTitle                        string
@@ -101,6 +105,7 @@ func newMovieEditor(folder string) *movieEditor {
 		playing: ui.NewSignal(false), player: ui.NewSignal[*ui.VideoPlayer](nil)}
 	m.theater, m.help, m.exportOpen, m.dropping = ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal(false)
 	m.exportFolder = folder
+	m.propertiesOpen = ui.NewSignal(true)
 	m.link = ui.NewSignal(true)
 	m.lastVolume = make(map[string]int)
 	m.backedUp, m.noRecovery = ui.NewSignal(false), ui.NewSignal(false)
@@ -115,10 +120,11 @@ func newMovieEditor(folder string) *movieEditor {
 func (m *movieEditor) openWindow() {
 	work := mygo.Screen.PrimaryDisplay().WorkArea
 	w, h := min(1240, max(840, work.Width-24)), min(830, max(590, work.Height-24))
+	m.library.open.Set(w >= twoPanelWidth)
 	m.win = mygo.NewWindow(mygo.WindowOptions{
 		Title: windowTitle, Width: w, Height: h, MinWidth: 840, MinHeight: 590,
 		TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 52, HideWindowButtons: true,
-		Hidden: true, BackgroundColor: "#111318", Content: ui.View(m.view),
+		Hidden: true, BackgroundColor: editorBackground, Content: ui.View(m.view),
 	})
 	icon := assets.Icon()
 	_ = m.win.SetIcon(icon)
@@ -229,8 +235,8 @@ func (m *movieEditor) loadAt(paths []string, at time.Duration) {
 				m.rememberMedia()
 				m.markSaved(m.project.Snapshot())
 			}
-			m.strip.zoom = 1
 			m.changed()
+			m.strip.zoomBy(0)
 		})
 	}()
 }

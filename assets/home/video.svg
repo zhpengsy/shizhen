@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 124">
+  <defs>
+    <linearGradient id="body" x1=".25" x2=".75" y2="1">
+      <stop stop-color="#ff9984"/><stop offset=".5" stop-color="#ff6469"/><stop offset="1" stop-color="#ec344f"/>
+    </linearGradient>
+    <linearGradient id="lens" x2=".5" y2="1">
+      <stop stop-color="#ff8571"/><stop offset="1" stop-color="#e93150"/>
+    </linearGradient>
+    <linearGradient id="audio" x2=".15" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#fff9f4"/>
+    </linearGradient>
+  </defs>
+  <ellipse cx="71" cy="103" rx="49" ry="6" fill="#ffdbd3"/>
+  <g transform="rotate(-8 70 55)">
+    <path d="M87 45L119 27Q127 23 127 33V78Q127 88 119 84L87 66Z" fill="#ffb7a5"/>
+    <path d="M91 47L120 32Q125 29 125 37V77Q125 84 120 81L91 65Z" fill="url(#lens)"/>
+    <rect x="16" y="21" width="83" height="65" rx="16" fill="#ca2446"/>
+    <rect x="16" y="17" width="83" height="65" rx="16" fill="url(#body)"/>
+    <path d="M21 32Q23 21 34 21H82" fill="none" stroke="#ffb49d" stroke-width="2.5" stroke-linecap="round"/>
+    <circle cx="57" cy="49" r="19" fill="#fff"/>
+    <circle cx="57" cy="49" r="11" fill="#f1364f"/>
+    <circle cx="86" cy="30" r="3.5" fill="#ffe4a8"/>
+  </g>
+  <rect x="50" y="74" width="79" height="31" rx="12" fill="#b93659" opacity=".15"/>
+  <rect x="50" y="71" width="79" height="30" rx="11" fill="url(#audio)"/>
+  <g fill="none" stroke="#f74e5e" stroke-width="3.5" stroke-linecap="round">
+    <path d="M62 84v4m7-7v10m7-13v16m7-11v6m7-8v10m7-15v20m7-14v8m7-10v12m7-8v4"/>
+  </g>
+</svg>

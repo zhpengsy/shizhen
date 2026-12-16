@@ -49,8 +49,13 @@ func testStudioView(t *testing.T) *dashboard {
 }
 
 func TestDashboard(t *testing.T) {
-	if len(widget.Vectors()) < 30 || widget.Landscape() == nil || widget.Logo() == nil {
+	if len(widget.Vectors()) < 30 || widget.Logo() == nil {
 		t.Fatal("missing graphics")
+	}
+	for name, svg := range homeArt() {
+		if svg == nil {
+			t.Fatal("invalid home artwork", name)
+		}
 	}
 	for name, svg := range widget.Vectors() {
 		if svg == nil {
@@ -58,7 +63,7 @@ func TestDashboard(t *testing.T) {
 		}
 	}
 	d := testStudioView(t)
-	v := ui.NewTester(d.view, 824, 578)
+	v := ui.NewTester(d.view, homeWidth, homeHeight)
 	defer v.Close()
 	click := func(name string) {
 		t.Helper()
@@ -67,8 +72,8 @@ func TestDashboard(t *testing.T) {
 		}
 	}
 	testkit.Snapshot(t, "home", v.Image())
-	click("录屏")
-	if d.mode.Peek() != "video" || !v.HasText("声音来源") {
+	click("录屏设置")
+	if !v.HasText("声音来源") {
 		t.Fatal(v.Texts())
 	}
 	testkit.Snapshot(t, "mp4", v.Image())
@@ -79,7 +84,8 @@ func TestDashboard(t *testing.T) {
 	testkit.Snapshot(t, "gif", v.Image())
 	v.Resize(680, 510)
 	testkit.Snapshot(t, "small", v.Image())
-	click("截图")
+	v.Key(0, ui.KeyEscape)
+	click("截图设置")
 	click("图片格式")
 	v.Key(0, ui.KeyDown)
 	v.Key(0, ui.KeyEnter)
@@ -145,7 +151,7 @@ func TestNativeWindow(t *testing.T) {
 	mygo.RunOnMain(func() {
 		s.desk = newDashboard(s)
 		s.desk.page.Set("home")
-		w = mygo.NewWindow(mygo.WindowOptions{Width: 824, Height: 578, Hidden: true, SkipTaskbar: true, DisableFocus: true, Frameless: true, Content: ui.View(s.desk.view)})
+		w = mygo.NewWindow(mygo.WindowOptions{Width: homeWidth, Height: homeHeight, Hidden: true, SkipTaskbar: true, DisableFocus: true, Frameless: true, Content: ui.View(s.desk.view)})
 		s.main = w
 	})
 	if w.Page() != nil || w.IsVisible() {
@@ -527,6 +533,41 @@ func TestNativeGallery(t *testing.T) {
 		if len(d.items.Peek()) != 0 || len(d.posters) != 0 || d.photo != nil || d.copying || d.player != nil {
 			t.Error("cache retained")
 		}
+	})
+
+	// An older GIF should be searchable on the home page without opening
+	// a decoder until it is actually in the grid.
+	var small bytes.Buffer
+	if err := png.Encode(&small, testkit.Pattern(64, 48)); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 8 {
+		name := fmt.Sprintf("拾帧_20991231_235959_%03d.png", i)
+		if err := os.WriteFile(filepath.Join(dir, name), small.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mygo.RunOnMain(func() { d.open(false) })
+	waitFor("home posters", func() bool {
+		if d.listing || len(d.visibleItems()) != 8 {
+			return false
+		}
+		for _, item := range d.visibleItems() {
+			if d.posters[item.Name].Peek() == nil {
+				return false
+			}
+		}
+		return true
+	})
+	mygo.RunOnMain(func() {
+		if p := d.posters[gifName]; p == nil || p.Peek() != nil {
+			t.Error("expected metadata only for hidden GIF")
+		}
+		d.selectFilter(".gif")
+	})
+	waitFor("older GIF on home", func() bool {
+		p := d.posters[gifName]
+		return len(d.visibleItems()) == 1 && p != nil && p.Peek() != nil
 	})
 }
 

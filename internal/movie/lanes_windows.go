@@ -64,6 +64,10 @@ func (s *movieStrip) rebuild() {
 		s.lanes = append(s.lanes, movieLane{kind: "music", keys: []int{musicKey}})
 	}
 	s.first = max(0, min(s.first, len(s.lanes)-s.rows()))
+	s.revealSelection()
+}
+
+func (s *movieStrip) revealSelection() {
 	if k := s.m.canvas.item.Peek(); k >= 0 || s.m.tab.Peek() == "配乐" {
 		s.showLane(k)
 	}
@@ -205,6 +209,11 @@ func (s *movieStrip) dragLane(ev ui.PointerEvent) {
 	}
 }
 
+func drawTrackLabel(p *ui.Painter, x, y, h float32, icon, title string, ink st.Color) {
+	p.Icon(widget.Vectors()[icon], widget.Box(x+15, y+(h-16)/2, 16, 16), ink)
+	widget.Label(p, widget.Box(x+34, y, stripEdge-44, h), title, 13, ink, true)
+}
+
 func (s *movieStrip) drawLanes(p *ui.Painter, r ui.Rect) {
 	if len(s.lanes) == 0 {
 		return
@@ -213,16 +222,16 @@ func (s *movieStrip) drawLanes(p *ui.Painter, r ui.Rect) {
 	for row, l := range s.lanes[first : first+rows] {
 		y := r.Y + laneTop + float32(row)*laneHeight
 		track := widget.Box(r.X+stripEdge, y, s.span(), laneHeight-5)
-		base, accent, tag := st.Hex("#553f84"), st.Hex("#bd9bff"), "字幕"
+		base, accent, tag := st.Hex("#eee7ff"), cutStrong, "字幕"
 		switch l.kind {
 		case "image":
-			base, accent, tag = st.Hex("#78482e"), st.Hex("#ffb781"), "图片"
+			base, accent, tag = st.Hex("#ffead4"), st.Hex("#a6510a"), "图片"
 		case "music":
-			base, accent, tag = st.Hex("#154f4b"), st.Hex("#60debc"), "配乐"
+			base, accent, tag = st.Hex("#cdf5e9"), cutTeal, "配乐"
 		}
-		widget.Label(p, widget.Box(r.X+1, y, stripEdge-2, track.H), tag, 12, accent, true)
+		drawTrackLabel(p, r.X, y, track.H, l.kind, tag, accent)
 		p.Clip(track, 4, func() {
-			p.Fill(track, cutBase, 0)
+			p.Fill(track, cutTile, 0)
 			for _, k := range l.keys {
 				start, end := s.interval(k)
 				off := s.m.project.Music.In
@@ -251,7 +260,7 @@ func (s *movieStrip) drawLanes(p *ui.Painter, r ui.Rect) {
 					text := ""
 					if k == musicKey {
 						text = filepath.Base(s.m.project.Music.Path)
-						s.drawWave(p, r, b, off, accent)
+						s.drawWave(p, r, b, off, st.Hex("#31af93"))
 					} else {
 						item := s.m.project.Items[k]
 						text = item.Value
@@ -272,15 +281,17 @@ func (s *movieStrip) drawLanes(p *ui.Painter, r ui.Rect) {
 						if k == musicKey {
 							p.Fill(widget.Box(x-4, b.Y+3, shape.Width+8, b.H-6), base, 3)
 						}
-						p.Text(shape, x, b.Y+(b.H-shape.Height)/2, widget.White)
+						p.Text(shape, x, b.Y+(b.H-shape.Height)/2, accent)
 					}
 					if selected && b.W > 16 {
 						for _, x := range []float32{b.X + 4, b.X + b.W - 6} {
-							p.Fill(widget.Box(x, b.Y+6, 2, b.H-12), widget.White, 1)
+							p.Fill(widget.Box(x, b.Y+6, 2, b.H-12), accent, 1)
 						}
 					}
 				})
-				p.Border(b, accent, widget.Pick(selected, float32(2), float32(1)), 4)
+				if selected {
+					p.Border(b, accent, 2, 4)
+				}
 			}
 		})
 	}

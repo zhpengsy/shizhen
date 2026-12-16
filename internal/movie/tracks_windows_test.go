@@ -100,6 +100,9 @@ func TestTrackControls(t *testing.T) {
 	near(track.Music.In, .2)
 	v.Resize(840, 590)
 	v.Frame()
+	if s := &m.strip; s.firstLane()+s.rows() < len(s.lanes) {
+		t.Fatal("resize hid the selected music track", s.firstLane(), s.rows(), len(s.lanes))
+	}
 	testkit.Snapshot(t, "tracks-small", v.Image())
 	header, _ := v.Find("返回视频片段  Esc")
 	panel, ok := v.Find("属性设置")

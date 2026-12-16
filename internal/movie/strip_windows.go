@@ -16,12 +16,13 @@ import (
 )
 
 const (
-	stripEdge   = 54
+	stripEdge   = 82
 	stripRight  = 18
 	stripTop    = 34
-	stripHeight = 66
+	stripHeight = 80
 	stripScroll = stripTop + stripHeight + 14
 	grip        = 10
+	maxZoom     = 4096
 )
 
 type movieFrame struct {
@@ -49,6 +50,8 @@ type movieStrip struct {
 	total               time.Duration
 	cursor              *ui.Signal[st.CursorShape]
 	width, zoom, offset float32
+	zoomDial            ui.Element
+	oldZoom             float32
 	startX, oldOffset   float32
 	drag                string
 	index               int
@@ -148,10 +151,14 @@ func (s *movieStrip) resize(factor, anchor float32) {
 	if len(s.m.project.Clips) == 0 || s.drag != "" {
 		return
 	}
-	old := s.zoom
-	s.zoom = widget.Clamp(old*factor, 1, 4096)
+	s.applyZoom(s.zoom*factor, anchor, s.zoom, s.offset)
+}
+
+func (s *movieStrip) applyZoom(next, anchor, old, offset float32) {
+	s.zoom = widget.Clamp(next, 1, maxZoom)
 	point := widget.Clamp(anchor-stripEdge, 0, s.span())
-	s.scroll((point+s.offset)*s.zoom/old - point)
+	s.scroll((point+offset)*s.zoom/old - point)
+	s.zoomDial.Repaint()
 	s.repaint()
 }
 
@@ -370,7 +377,7 @@ func (s *movieStrip) draw(p *ui.Painter, r ui.Rect) {
 			w := float32(68)
 			widget.Label(p, widget.Box(r.X+widget.Clamp(x-w/2, 4, r.W-w-4), r.Y+1, w, 18), txt, 12, cutDim, false)
 		}
-		p.Fill(widget.Box(r.X+x, r.Y+29-h, 1, h), cutLine, 0)
+		p.Fill(widget.Box(r.X+x, r.Y+29-h, 1, h), st.Hex("#bbc4d8"), 0)
 	}
 	var needed []movieFrame
 	var voiceRequest string
@@ -379,7 +386,7 @@ func (s *movieStrip) draw(p *ui.Painter, r ui.Rect) {
 	selected := t.Selected()
 	videoSelected := s.videoSelected()
 	stripHeight := s.videoHeight()
-	widget.Label(p, widget.Box(r.X, r.Y+stripTop, stripEdge, stripHeight), "视频", 12, widget.Pick(videoSelected, cutBright, cutDim), true)
+	drawTrackLabel(p, r.X, r.Y+stripTop, stripHeight, "film", "视频", widget.Blue)
 	p.Clip(widget.Box(r.X+stripEdge-1, r.Y+stripTop-1, s.span()+2, stripHeight+2), 6, func() {
 		for i, c := range t.Clips {
 			l := stripEdge + float32(start.Seconds())*scale - s.offset
@@ -390,13 +397,13 @@ func (s *movieStrip) draw(p *ui.Painter, r ui.Rect) {
 			}
 			b := widget.Box(r.X+l, r.Y+stripTop, max(1, end-l-1), stripHeight)
 			on := selected == i && videoSelected
-			color := widget.Pick(on, cutAccent, cutLine)
+			color := widget.Pick(on, cutAccent, st.Hex("#c3d6fc"))
 			if b.W < 16 {
-				p.Fill(b, widget.Pick(on, cutAccent, cutLine), 1)
+				p.Fill(b, color, 1)
 				continue
 			}
 			p.Clip(b, 5, func() {
-				p.Fill(b, cutTile, 0)
+				p.Fill(b, st.Hex("#e6eeff"), 0)
 				thumbHeight := stripHeight - 21
 				if s.m.win != nil {
 					visible[c.Path] = true
@@ -408,8 +415,8 @@ func (s *movieStrip) draw(p *ui.Painter, r ui.Rect) {
 						h := widget.Clamp(stripHeight*.27, 14, 52)
 						thumbHeight -= h
 						area := widget.Box(b.X, b.Y+b.H-h, b.W, h)
-						p.Fill(area, st.Hex("#172d47"), 0)
-						s.paintWave(p, r, area, w, c.In, c.Rate(), widget.Pick(c.Volume > 0, cutBright, st.Hex("#637288")))
+						p.Fill(area, st.Hex("#dce7ff"), 0)
+						s.paintWave(p, r, area, w, c.In, c.Rate(), widget.Pick(c.Volume > 0, st.Hex("#4475cc"), st.Hex("#96a4bc")))
 					}
 				}
 				// Tile in source time. Panning reuses the same timestamps.
@@ -436,7 +443,7 @@ func (s *movieStrip) draw(p *ui.Painter, r ui.Rect) {
 						needed = append(needed, k)
 					}
 				}
-				p.Fill(widget.Box(b.X, b.Y, b.W, 21), widget.Pick(on, st.Hex("#244783"), cutTile), 0)
+				p.Fill(widget.Box(b.X, b.Y, b.W, 21), widget.Pick(on, cutSelected, st.Hex("#dae7ff")), 0)
 				if b.W > 60 {
 					txt := fmt.Sprintf("%02d    %s", i+1, movieTime(c.Len()))
 					if c.Rate() != 1 {
@@ -470,7 +477,7 @@ func (s *movieStrip) draw(p *ui.Painter, r ui.Rect) {
 					}
 					if room > 16 {
 						lay := p.ShapeText(txt, st.Of(st.SingleLine(true), st.FontSize(12)), room)
-						p.Text(lay, left, b.Y+(21-lay.Height)/2, widget.White)
+						p.Text(lay, left, b.Y+(21-lay.Height)/2, widget.Pick(on, cutStrong, st.Hex("#2c4d8f")))
 					}
 				}
 				if on {
@@ -490,7 +497,7 @@ func (s *movieStrip) draw(p *ui.Painter, r ui.Rect) {
 	s.requestVoice(visible, voiceRequest)
 	s.drawLanes(p, r)
 	p.Fill(widget.Box(r.X+stripEdge, r.Y+s.barY(), s.span(), 5), cutTile, 3)
-	p.Fill(widget.Box(r.X+stripEdge+s.offset/s.zoom, r.Y+s.barY(), s.span()/s.zoom, 5), widget.Pick(s.zoom > 1, cutDim, cutLine), 3)
+	p.Fill(widget.Box(r.X+stripEdge+s.offset/s.zoom, r.Y+s.barY(), s.span()/s.zoom, 5), widget.Pick(s.zoom > 1, cutDim, st.Hex("#d3daea")), 3)
 }
 
 func (s *movieStrip) drawHead(p *ui.Painter, r ui.Rect) {
@@ -507,11 +514,15 @@ func (s *movieStrip) drawHead(p *ui.Painter, r ui.Rect) {
 	}
 	if x >= stripEdge-1 && x <= r.W-stripRight+1 {
 		x += r.X
-		p.Fill(widget.Box(x-1, r.Y+22, 2, s.barY()-29), widget.White, 1)
-		p.Fill(widget.Box(x-5, r.Y+17, 10, 11), widget.White, 3)
+		p.Fill(widget.Box(x-2, r.Y+22, 4, s.barY()-29), st.RGBA(255, 255, 255, .8), 1)
+		p.Fill(widget.Box(x-1, r.Y+22, 2, s.barY()-29), cutHead, 1)
+		p.Fill(widget.Box(x-6, r.Y+17, 12, 11), cutHead, 3)
+		for i := range 4 {
+			p.Fill(widget.Box(x-5+float32(i), r.Y+27+float32(i), 10-2*float32(i), 1), cutHead, 0)
+		}
 		if editing || s.drag == "seek" || s.drag == "progress" {
 			b := widget.Box(widget.Clamp(x-47, r.X, r.X+r.W-94), r.Y, 94, 21)
-			p.Fill(b, widget.Blue, 5)
+			p.Fill(b, cutHead, 5)
 			widget.Label(p, b, movieTime(widget.Pick(editing, s.cut, t.At)), 12, widget.White, true)
 		}
 	}

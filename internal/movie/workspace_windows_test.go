@@ -2,6 +2,7 @@ package movie
 
 import (
 	"image"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,6 +14,86 @@ import (
 	edit "jietuluping/internal/editor"
 	"jietuluping/internal/testkit"
 )
+
+func TestMoviePanels(t *testing.T) {
+	m, v := editWorkspace(t)
+	width := func() float32 {
+		v.Frame()
+		r, ok := v.Find("视频预览")
+		if !ok || r.W < 480 {
+			t.Fatal("preview too narrow", r)
+		}
+		return r.W
+	}
+	original := width()
+	movieClick(t, v, "素材库")
+	both := width()
+	if both >= original || !m.inspectorVisible() {
+		t.Fatal("wide workspace should show both panels")
+	}
+	movieClick(t, v, "属性")
+	if width() <= both || m.inspectorVisible() {
+		t.Fatal("closing properties did not enlarge the preview")
+	}
+	v.Key(0, ui.KeyT)
+	if width() != both || !v.Focused("字幕文字") {
+		t.Fatal("caption tool did not reopen properties")
+	}
+	v.Type("缩放时继续输入")
+	v.SetScale(1.5)
+	v.Resize(824, 581)
+	width()
+	if !v.Focused("字幕文字") || m.library.open.Peek() {
+		t.Fatal("resizing interrupted caption input")
+	}
+	v.Type("。")
+	v.Key(0, ui.KeyEnter)
+	if len(m.project.Items) != 2 || m.project.Items[1].Value != "缩放时继续输入。" {
+		t.Fatal("caption lost after resizing", m.project.Items)
+	}
+	movieClick(t, v, "素材库")
+	width()
+	if !m.library.open.Peek() || m.inspectorVisible() || m.typing {
+		t.Fatal("narrow workspace should show only the library")
+	}
+	movieClick(t, v, "属性")
+	width()
+	if m.library.open.Peek() || !m.inspectorVisible() {
+		t.Fatal("inspector should replace the library")
+	}
+}
+
+func TestMovieZoomSlider(t *testing.T) {
+	m, v := editWorkspace(t)
+	r, ok := v.Find("时间轴缩放")
+	if !ok || r.W <= 12 {
+		t.Fatal("missing slider")
+	}
+	pt := func(f float32) ui.Point { return ui.Point{X: r.X + 6 + (r.W-12)*f, Y: r.Y + r.H/2} }
+	s := &m.strip
+	anchor := s.x(m.project.At)
+	before := m.project.Snapshot()
+	v.Drag(pt(0), pt(.25))
+	if math.Abs(float64(s.zoom-8)) > .001 || math.Abs(float64(s.x(m.project.At)-anchor)) > .01 || s.drag != "" {
+		t.Fatal("zoom changed the playhead position", s.zoom, s.x(m.project.At), anchor)
+	}
+	zoom, offset := s.zoom, s.offset
+	v.PressButton(pt(.25), 0, 1)
+	v.MoveTo(pt(.5))
+	if s.drag != "zoom" || s.zoom <= zoom {
+		t.Fatal("slider did not track pointer")
+	}
+	v.Key(0, ui.KeyEscape)
+	v.ReleaseButton(pt(.5), 0)
+	if s.drag != "" || s.zoom != zoom || s.offset != offset {
+		t.Fatal("escape did not restore zoom", s.zoom, s.offset)
+	}
+	v.PressButton(pt(.25), 0, 2)
+	v.ReleaseButton(pt(.25), 0)
+	if s.zoom != 1 || s.offset != 0 || m.project.At != before.At || !before.SameContent(m.project.Snapshot()) {
+		t.Fatal("double click should fit without editing")
+	}
+}
 
 func TestMovieWorkspace(t *testing.T) {
 	m := newMovieEditor(t.TempDir())
@@ -41,12 +122,18 @@ func TestMovieWorkspace(t *testing.T) {
 		v.Resize(float32(size.X), float32(size.Y))
 		v.Frame()
 		last := float32(0)
-		for _, name := range []string{"添加视频", "字幕", "图片", "配乐", "转场", "裁剪", "马赛克", "图层", "快捷键"} {
+		for _, name := range []string{"素材库", "添加视频", "字幕", "图片", "配乐", "转场", "裁剪", "马赛克", "图层", "属性"} {
 			r := find(name)
-			if r.Y < last || r.Y+r.H > float32(size.Y) || r.H < 42 {
+			if r.X < last || r.X+r.W > float32(size.X) || r.Y+r.H > find("视频预览").Y || r.H < 30 {
 				t.Fatal("tool overlaps", size, name, r)
 			}
-			last = r.Y + r.H
+			last = r.X + r.W
+		}
+		if r := find("快捷键"); r.Y+r.H > find("字幕").Y {
+			t.Fatal("shortcut control overlaps creation tools", size, r)
+		}
+		if r := find("剪辑时间轴"); r.W < float32(size.X)-2*editorGutter-1 || r.Y+r.H > float32(size.Y) {
+			t.Fatal("timeline should span the workspace", size, r)
 		}
 		last = 0
 		for _, name := range []string{"分割", "设为开头", "设为结尾", "删除片段", "吸附", "缩小时间轴", "放大时间轴", "适应窗口"} {

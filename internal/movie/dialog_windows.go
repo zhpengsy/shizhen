@@ -81,8 +81,8 @@ func (m *movieEditor) openExport() {
 
 func movieDialog(open *ui.Signal[bool], title string, width int, content func()) {
 	ui.DialogBase(open, func(back, panel ui.Element) {
-		back.Style(st.Background(st.RGBA(2, 5, 11, .68)))
-		panel.Label(title).Style(st.Width(width), st.Radius(14), st.Padding(20, 24, 22, 24), st.Background(cutPanel), st.TextColor(cutLight), st.FontSize(13), st.Gap(15), st.BorderColor(cutLine), st.BorderWidth(1))
+		back.Style(st.Background(st.RGBA(15, 19, 45, .42)))
+		panel.Label(title).Style(st.Width(width), st.Radius(14), st.Padding(20, 24, 22, 24), st.Background(cutPanel), st.TextColor(cutInk), st.FontSize(13), st.Gap(15), st.BorderColor(cutLine), st.BorderWidth(1))
 		ui.Row().Style(st.Align(st.Center)).Children(func() {
 			ui.Text(title).Style(st.FontWeight(st.Bold), st.FontSize(18))
 			widget.Spacer()
@@ -105,7 +105,7 @@ func (m *movieEditor) shortcutDialog() {
 					ui.Row().Style(st.Height(16), st.Align(st.Center)).Children(func() {
 						ui.Text(row[0])
 						widget.Spacer()
-						ui.Text(row[1]).Style(st.TextColor(cutBright), st.FontWeight(st.Semibold))
+						ui.Text(row[1]).Style(st.TextColor(cutStrong), st.FontWeight(st.Semibold))
 					})
 				}
 			})
@@ -127,8 +127,10 @@ func (m *movieEditor) exportDialog() {
 			for _, asGIF := range []bool{false, true} {
 				name := widget.Pick(asGIF, "GIF 动图", "MP4 视频")
 				on := func() bool { return gif.Get() == asGIF }
-				widget.ClickRow(name, func() { gif.Set(asGIF) }).Selected(on).Style(st.Height(42), st.Width(0), st.Grow(1), st.Background(func() st.Color { return widget.Pick(on(), cutSelected, cutTile) }), st.BorderWidth(1), st.BorderColor(func() st.Color { return widget.Pick(on(), cutAccent, cutLine) }), st.Hover(st.Background(cutLine))).Children(func() {
-					widget.Glyph(widget.Pick(asGIF, "film", "video"), 18, cutLight)
+				widget.ClickRow(name, func() { gif.Set(asGIF) }).Checked(on).Style(st.Height(42), st.Width(0), st.Grow(1),
+					st.Background(cutTile), st.BorderWidth(1), st.BorderColor(cutLine), st.Hover(st.Background(cutHover)),
+					st.Checked(st.Background(cutSelected), st.BorderColor(cutAccent))).Children(func() {
+					widget.Glyph(widget.Pick(asGIF, "film", "video"), 18, cutInk)
 					ui.Text(name).Style(st.FontWeight(st.Semibold))
 				})
 			}
@@ -144,7 +146,7 @@ func (m *movieEditor) exportDialog() {
 			asGIF := gif.Get()
 			size, fps := p.Format(asGIF)
 			duration := widget.Pick(part.Get(), span.hi-span.lo, m.strip.total)
-			ui.Text(fmt.Sprintf("%d × %d     ·     %d fps     ·     %s%s", size.X, size.Y, fps, movieTime(duration), widget.Pick(asGIF, "     ·     无声循环", ""))).Style(st.TextColor(cutBright))
+			ui.Text(fmt.Sprintf("%d × %d     ·     %d fps     ·     %s%s", size.X, size.Y, fps, movieTime(duration), widget.Pick(asGIF, "     ·     无声循环", ""))).Style(st.TextColor(cutStrong))
 		})
 		cutRule()
 		ui.Dynamic(func() {
@@ -179,7 +181,7 @@ func (m *movieEditor) exportDialog() {
 				}
 			}).Style(st.Background(cutTile))
 		})
-		ui.Show(func() bool { return problem.Get() != "" }, func() { ui.Text(problem.Get).Style(st.TextColor(widget.Amber)) })
+		ui.Show(func() bool { return problem.Get() != "" }, func() { ui.Text(problem.Get).Style(st.TextColor(cutWarning)) })
 		ui.Row().Style(st.Align(st.Center), st.Gap(8)).Children(func() {
 			cutButton("undo", "恢复默认", "恢复当前格式的默认参数", func() {
 				o := settings.Peek()
@@ -193,9 +195,9 @@ func (m *movieEditor) exportDialog() {
 			widget.Spacer()
 			cutButton("", "取消", "返回剪辑  Esc", func() { m.exportOpen.Set(false) }).Style(st.Background(cutTile), st.Width(70), st.Height(35))
 			ui.DynamicOn(gif.Get, func(asGIF bool) {
-				cutButton("export", widget.Pick(asGIF, "导出 GIF", "导出 MP4"), "生成新文件，保留原视频", func() {
+				cutPrimary("export", widget.Pick(asGIF, "导出 GIF", "导出 MP4"), "生成新文件，保留原视频", func() {
 					m.confirmExport(asGIF, folder.Peek(), settings.Peek(), widget.Pick(part.Peek(), span, cutRange{}))
-				}).Style(st.Background(widget.Blue), st.Hover(st.Background(cutAccent)), st.Width(116), st.Height(35))
+				}).Style(st.Width(116), st.Height(35))
 			})
 		})
 	})

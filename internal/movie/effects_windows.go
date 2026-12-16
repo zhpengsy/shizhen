@@ -19,7 +19,9 @@ import (
 )
 
 func (m *movieEditor) switchTab(tab string) {
-	m.showInspector()
+	if tab != "片段" {
+		m.showInspector()
+	}
 	m.strip.clearRange()
 	m.typing = false
 	m.canvas.clearSelection()
@@ -37,7 +39,7 @@ func (m *movieEditor) speed(c edit.Clip) {
 			text := fmt.Sprintf("%g×", float64(rate)/100)
 			on := c.Rate() == float64(rate)/100
 			widget.ClickRow(text, func() { m.changeSpeed(rate) }).Tooltip("片段速度 "+text).Style(st.Width(0), st.Grow(1), st.Height(26), st.Radius(5),
-				st.Background(widget.Pick(on, widget.Blue, cutTile)), st.Hover(st.Background(widget.Pick(on, widget.Blue, cutLine)))).Children(func() {
+				st.Background(widget.Pick(on, cutAccent, cutTile)), st.Hover(st.Background(widget.Pick(on, cutAccent, cutLine)))).Children(func() {
 				ui.Text(text).Style(st.FontSize(12), st.TextColor(widget.Pick(on, widget.White, cutDim)))
 			})
 		}
@@ -292,17 +294,17 @@ func (m *movieEditor) visualPanel(i int) {
 	case "text":
 		ui.Text("字幕内容").Style(st.TextColor(cutDim))
 		field := m.captionInput()
-		field.Style(st.Height(34), st.Padding(7), st.FontSize(13), st.Background(cutBase), st.TextColor(cutLight), st.BorderWidth(1), st.BorderColor(cutLine), st.FocusWithin(st.BorderColor(cutAccent)), st.Radius(6))
+		field.Style(st.Height(34), st.Padding(7), st.FontSize(13), st.Background(cutBase), st.TextColor(cutInk), st.BorderWidth(1), st.BorderColor(cutLine), st.FocusWithin(st.BorderColor(cutAccent)), st.Radius(6))
 		if sel < 0 {
 			field.AutoFocus()
 		}
-		cutButton("check", widget.Pick(sel < 0, "添加字幕", "更新字幕"), "按 Enter 应用", m.setCaption).Style(st.Background(widget.Blue), st.Width(st.Fill))
+		cutPrimary("check", widget.Pick(sel < 0, "添加字幕", "更新字幕"), "按 Enter 应用", m.setCaption).Style(st.Width(st.Fill))
 		if sel < 0 {
 			ui.Text("从当前播放位置开始，默认显示 3 秒。按回车添加，拖动紫色轨道两端调整时长。").Style(st.TextColor(cutDim), st.FontSize(12))
 			return
 		}
 	case "crop", "mosaic":
-		ui.Text("在预览中拖出" + widget.Pick(mode == "crop", "要保留的画面", "要遮挡的区域") + "，松开鼠标应用。").Style(st.TextColor(cutLight))
+		ui.Text("在预览中拖出" + widget.Pick(mode == "crop", "要保留的画面", "要遮挡的区域") + "，松开鼠标应用。").Style(st.TextColor(cutInk))
 		cutButton("close", "取消框选", "取消框选  Esc", func() { m.switchTab("片段") }).Style(st.Background(cutTile))
 		if mode == "crop" && !c.Crop.Empty() {
 			m.resetCrop()
@@ -318,15 +320,15 @@ func (m *movieEditor) visualPanel(i int) {
 	}
 	ui.Text("字幕与图片 · 当前片段的图层").Style(st.TextColor(cutDim), st.FontSize(12))
 	if len(c.Layers()) == 0 && len(m.project.Items) == 0 {
-		ui.Text("还没有图层。点击左侧的字幕、图片或马赛克即可添加。").Style(st.FontSize(12), st.TextColor(cutDim))
+		ui.Text("还没有图层。点击上方的字幕、图片或马赛克即可添加。").Style(st.FontSize(12), st.TextColor(cutDim))
 	}
 	for k, item := range m.project.Items {
 		title := item.Value
 		if item.Kind == "image" {
 			title = filepath.Base(title)
 		}
-		widget.ClickRow(title, func() { m.pickItem(k); m.seek(item.Start) }).Style(st.Height(32), st.Padding(0, 8, 0, 8), st.Background(cutTile), st.Hover(st.Background(cutLine))).Children(func() {
-			widget.Glyph(item.Kind, 15, cutLight)
+		widget.ClickRow(title, func() { m.pickItem(k); m.seek(item.Start) }).Style(st.Height(32), st.Padding(0, 8, 0, 8), st.Background(cutTile), st.Hover(st.Background(cutHover))).Children(func() {
+			widget.Glyph(item.Kind, 15, cutInk)
 			ui.Text(title).Style(st.SingleLine(true), st.Width(0), st.Grow(1)).TooltipTruncated()
 			ui.Text(movieTime(item.Start)).Style(st.FontSize(11), st.TextColor(cutDim))
 		})
@@ -340,9 +342,9 @@ func (m *movieEditor) visualPanel(i int) {
 		case "mosaic":
 			title = fmt.Sprintf("马赛克  %d × %d", l.Rect.Dx(), l.Rect.Dy())
 		}
-		ui.Row().Style(st.Height(34), st.Align(st.Center), st.Background(widget.Pick(k == sel, st.Hex("#244783"), cutTile)), st.Radius(6)).Children(func() {
-			widget.ClickRow(title, func() { m.pause(); m.pickLayer(k) }).Style(st.Height(34), st.Width(0), st.Grow(1), st.Padding(0, 8, 0, 8), st.Hover(st.Background(cutLine))).Children(func() {
-				widget.Glyph(l.Kind, 15, cutLight)
+		ui.Row().Style(st.Height(34), st.Align(st.Center), st.Background(widget.Pick(k == sel, cutSelected, cutTile)), st.Radius(6)).Children(func() {
+			widget.ClickRow(title, func() { m.pause(); m.pickLayer(k) }).Style(st.Height(34), st.Width(0), st.Grow(1), st.Padding(0, 8, 0, 8), st.Hover(st.Background(cutHover))).Children(func() {
+				widget.Glyph(l.Kind, 15, cutInk)
 				ui.Text(title).Style(st.SingleLine(true), st.Width(0), st.Grow(1)).TooltipTruncated()
 			})
 			cutButton("close", "", "移除叠加项", func() { m.removeLayer(k) })

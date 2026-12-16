@@ -22,7 +22,7 @@ func cutOptions(title string, labels []string, active int, apply func(int)) {
 		for k, name := range labels {
 			on := k == active
 			widget.ClickRow(name, func() { apply(k) }).Style(st.Width(0), st.Grow(1), st.Height(26), st.Radius(5),
-				st.Background(widget.Pick(on, widget.Blue, cutTile)), st.Hover(st.Background(widget.Pick(on, widget.Blue, cutLine)))).Children(func() {
+				st.Background(widget.Pick(on, cutAccent, cutTile)), st.Hover(st.Background(widget.Pick(on, cutAccent, cutLine)))).Children(func() {
 				ui.Text(name).Style(st.FontSize(12), st.TextColor(widget.Pick(on, widget.White, cutDim)), st.SingleLine(true))
 			})
 		}
@@ -32,7 +32,7 @@ func cutOptions(title string, labels []string, active int, apply func(int)) {
 func cutTimeSpan(start, end time.Duration) {
 	ui.Row().Style(st.Align(st.Center), st.Gap(7)).Children(func() {
 		widget.Glyph("timer", 14, cutDim)
-		ui.Text(movieTime(start)+"  —  "+movieTime(end)).Style(st.TextColor(cutLight), st.FontSize(12))
+		ui.Text(movieTime(start)+"  —  "+movieTime(end)).Style(st.TextColor(cutInk), st.FontSize(12))
 	})
 }
 
@@ -40,8 +40,8 @@ func (m *movieEditor) itemPanel(k int, x edit.Item) {
 	cutTimeSpan(x.Start, x.End)
 	if x.Kind == "text" {
 		ui.Row().Style(st.Gap(5), st.Align(st.Center)).Children(func() {
-			m.captionInput().Style(st.Width(0), st.Grow(1), st.Height(32), st.Padding(6), st.Background(cutBase), st.TextColor(cutLight), st.BorderWidth(1), st.BorderColor(cutLine), st.FocusWithin(st.BorderColor(cutAccent)), st.Radius(6))
-			cutButton("check", "", "更新文字", m.setCaption).Style(st.Background(widget.Blue))
+			m.captionInput().Style(st.Width(0), st.Grow(1), st.Height(32), st.Padding(6), st.Background(cutBase), st.TextColor(cutInk), st.BorderWidth(1), st.BorderColor(cutLine), st.FocusWithin(st.BorderColor(cutAccent)), st.Radius(6))
+			cutPrimary("check", "", "更新文字", m.setCaption)
 		})
 		fonts := []string{"", "Microsoft YaHei", "SimSun", "KaiTi"}
 		cutOptions("字体", []string{"默认", "雅黑", "宋体", "楷体"}, slices.Index(fonts, x.Font), func(i int) {
@@ -58,8 +58,8 @@ func (m *movieEditor) itemPanel(k int, x edit.Item) {
 					c = st.Hex(color)
 				}
 				widget.ClickRow(name, func() { next := x; next.Color = color; m.updateItem(k, next) }).Style(st.Size(24), st.Radius(12),
-					st.Background(widget.Pick(x.Color == color, cutAccent, cutPanel)), st.Hover(st.Background(cutLine))).Children(func() {
-					ui.Box().Style(st.Size(17), st.Radius(9), st.Background(c))
+					st.Background(widget.Pick(x.Color == color, cutAccent, cutPanel)), st.Hover(st.Background(cutHover))).Children(func() {
+					ui.Box().Style(st.Size(17), st.Radius(9), st.Background(c), st.BorderWidth(1), st.BorderColor(st.RGBA(20, 30, 54, .16)))
 				})
 			}
 		})
@@ -118,7 +118,7 @@ func (m *movieEditor) clipFades(i int) {
 		after := min(i, len(t.Clips)-2)
 		active := t.Clips[after].FadeOut > 0 && t.Clips[after+1].FadeIn > 0
 		cutRule()
-		ui.Text(fmt.Sprintf("片段 %02d  →  片段 %02d", after+1, after+2)).Style(st.TextColor(cutLight))
+		ui.Text(fmt.Sprintf("片段 %02d  →  片段 %02d", after+1, after+2)).Style(st.TextColor(cutInk))
 		text := widget.Pick(active, "移除", "添加") + "淡黑转场"
 		cutButton("film", text, "相邻两段各淡出、淡入 0.5 秒，时长不变", func() {
 			if m.busy.Peek() != "" {
@@ -129,13 +129,13 @@ func (m *movieEditor) clipFades(i int) {
 				m.changed()
 			}
 		}).Style(st.Background(cutTile))
-		cutButton("play", "预览转场", "从剪切点前一秒开始播放", func() {
+		cutPrimary("play", "预览转场", "从剪切点前一秒开始播放", func() {
 			if m.busy.Peek() != "" || after+1 >= len(t.Clips) {
 				return
 			}
 			m.seek(t.Clips[:after+1].Duration() - min(time.Second, t.Clips[after].Len()))
 			m.toggle()
-		}).Style(st.Background(widget.Blue))
+		})
 		ui.Text("字幕、图片和配乐保持连续。").Style(st.FontSize(12), st.TextColor(cutDim))
 	} else {
 		ui.Text("添加或分割视频后，可在相邻片段间设置淡黑转场。").Style(st.FontSize(12), st.TextColor(cutDim))

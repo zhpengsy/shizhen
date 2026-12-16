@@ -242,6 +242,7 @@ func (v *movieCanvas) prepareArt() {
 		}
 		if !keep {
 			delete(v.art, path)
+			v.m.library.refreshCover(path)
 		}
 	}
 	if v.loading != "" {
@@ -271,6 +272,7 @@ func (v *movieCanvas) prepareArt() {
 					v.m.notice.Set("无法预览图片，" + err.Error())
 				} else {
 					v.art[path] = ui.NewBitmap(img)
+					v.m.library.refreshCover(path)
 				}
 				v.prepareArt()
 				v.repaint()
@@ -348,7 +350,7 @@ func (v *movieCanvas) draw(p *ui.Painter, r ui.Rect) {
 	c := m.project.Clips[i]
 	if v.latest.clip.Path != "" {
 		// Never let a raw frame flash through when the mosaic isn't ready.
-		p.Fill(r, st.Hex("#090b0f"), 0)
+		p.Fill(r, cutStage, 0)
 		if v.bitmap != nil {
 			p.Image(v.bitmap, r, ui.Contain)
 		}

@@ -5,16 +5,13 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func Segments(active string, ids, titles, icons []string, set func(string)) {
-	tabs := len(icons) > 0
-	ui.Row().Style(st.Background(Soft), st.Padding(Pick(tabs, 4, 3)), st.Gap(2), st.Radius(Pick(tabs, 12, 8))).Children(func() {
+func Segments(active string, ids, titles []string, set func(string)) {
+	ui.Row().Style(st.Background(Soft), st.Padding(3), st.Gap(2), st.Radius(8)).Children(func() {
 		for i, id := range ids {
 			selected := id == active
 			c := Pick(selected, Blue, Muted)
-			el := ClickRow(titles[i], func() { set(id) }).Style(st.Height(Pick(tabs, 34, 27)), st.Padding(0, 9, 0, 9))
-			if tabs {
-				el.Style(st.Width(96))
-			} else if len(ids) == 2 {
+			el := ClickRow(titles[i], func() { set(id) }).Style(st.Height(27), st.Padding(0, 9, 0, 9))
+			if len(ids) == 2 {
 				el.Style(st.Width(74))
 			}
 			if selected {
@@ -22,10 +19,7 @@ func Segments(active string, ids, titles, icons []string, set func(string)) {
 					st.Shadow(st.BoxShadow{Y: 1, Blur: 4, Color: st.RGBA(35, 56, 103, .14)}))
 			}
 			el.Children(func() {
-				if tabs {
-					Glyph(icons[i], 18, c)
-				}
-				ui.Text(titles[i]).Style(st.SingleLine(true), st.TextColor(c), st.FontSize(Pick(tabs, 14, 13)), st.FontWeight(Pick(selected, st.Semibold, st.Regular)))
+				ui.Text(titles[i]).Style(st.SingleLine(true), st.TextColor(c), st.FontSize(13), st.FontWeight(Pick(selected, st.Semibold, st.Regular)))
 			})
 		}
 	})

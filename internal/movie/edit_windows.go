@@ -214,7 +214,7 @@ func (s *movieStrip) drawRange(p *ui.Painter, r ui.Rect) {
 	if h <= l {
 		return
 	}
-	color := st.Hex("#ffb661")
+	color := st.Hex("#ed8525")
 	// Highlight only the tracks affected by the cut. Music stays continuous.
 	bottom := stripTop + s.videoHeight() + 1
 	if s.m.link.Peek() {
@@ -288,6 +288,13 @@ func (s *movieStrip) menuPress(pt ui.Point) {
 		m.seek(max(start, min(end-1, at)))
 	} else if x >= stripEdge-2 && x <= s.width-stripRight+2 {
 		m.switchTab("片段")
+		// Anchor the context menu to a frame. Rounding to the adjacent
+		// clip would apply actions such as Mute to the wrong source.
+		snap := m.project.Clips.SnapAt(at)
+		i, _ := m.project.Clips.Locate(at)
+		if k, _ := m.project.Clips.Locate(snap); k == i {
+			at = snap
+		}
 		m.seek(at)
 	}
 }
@@ -298,8 +305,8 @@ func (s *movieStrip) menu(menu *ui.Menu) {
 		return
 	}
 	t := &m.project
-	menu.Style(st.Background(cutPanel), st.TextColor(cutLight), st.BorderWidth(1), st.BorderColor(cutLine), st.Radius(9)).
-		ItemStyle(st.TextColor(cutLight), st.FontSize(13), st.Hover(st.Background(cutLine)))
+	menu.Style(st.Background(cutPanel), st.TextColor(cutInk), st.BorderWidth(1), st.BorderColor(cutLine), st.Radius(9)).
+		ItemStyle(st.TextColor(cutInk), st.FontSize(13), st.Hover(st.Background(cutHover)))
 	if s.marked.Peek() {
 		menu.Item("预览区间").Shortcut(0, ui.KeySpace).OnClick(m.toggle)
 		menu.Item("导出区间").Shortcut(ui.Ctrl, ui.KeyE).OnClick(m.openExport)

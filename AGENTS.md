@@ -11,13 +11,14 @@
 | 要改什么 | 先读哪里 | 从哪个文件下手 | 容易漏掉的检查 |
 | --- | --- | --- | --- |
 | 启动、常驻内存、关闭窗口、开机自启 | [托盘生命周期](docs/arch/应用与进程.md#托盘生命周期) | [应用](internal/app/app_windows.go) · [托盘](internal/app/tray_windows.go) | 截完图不抢走粘贴目标的焦点 |
+| 首页布局、截图录屏选项、拖入视频或草稿 | [设置与文件](docs/plan/截图录屏与文件.md#设置与文件) | [首页](internal/app/home_windows.go) · [文件网格](internal/app/gallery_view_windows.go) · [启动剪辑](internal/app/movie_windows.go) | 小窗口弹层、快捷键冲突、筛选后返回、只加载首页展示的缩略图 |
 | 全局快捷键、设置、历史文件 | [设置与文件](docs/plan/截图录屏与文件.md#设置与文件) | [快捷键](internal/app/shortcuts_windows.go) · [设置](internal/app/preferences_windows.go) · [图库](internal/app/gallery_windows.go) · [预览](internal/app/preview_windows.go) | 注册失败能回退，旧配置可用，切换文件后只播放当前内容 |
 | 多屏、窗口吸附、选区偏移、底部遮挡 | [三种坐标](docs/arch/捕获与画面.md#三种坐标) | [显示器](internal/desktop/desktop_windows.go) · [窗口扫描](internal/desktop/snap_windows.go) · [框选](internal/picker/picker_windows.go) | 负坐标、混合缩放、任务栏和手动拖选 |
 | 工具栏、画笔、马赛克、长截图 | [截图与长图](docs/plan/截图录屏与文件.md#截图与长图) | [工具栏](internal/picker/toolbar_windows.go) · [笔迹](internal/picker/ink_windows.go) · [拼接](internal/capture/stitch.go) | 鼠标提示不进成图，滚动结束后重新进入编辑 |
 | 标注改样式、调整手柄、预览图片 | [像素与内存](docs/arch/捕获与画面.md#像素与内存) | [标注](internal/picker/objects_windows.go) · [图片预览](internal/app/photo_windows.go) · [分块绘制](internal/widget/tiles_windows.go) | 拖动不影响截图范围，缩放不改变复制内容 |
 | 识别文字、贴图 | [识别与贴图](docs/plan/截图录屏与文件.md#识别与贴图) | [文字面板](internal/ocr/panel_windows.go) · [贴图](internal/pin/window_windows.go) | 只复制所选文字，贴图缩放不改变原图 |
 | 录制区域、红框、暂停、音频、GIF | [录制流程](docs/plan/截图录屏与文件.md#录制流程) | [会话](internal/app/session_windows.go) · [边框](internal/desktop/border_windows.go) · [录制](internal/capture/record_windows.go) | 停止要等文件写完，GIF 无声 |
-| 剪辑布局、预览、素材、右键、波形 | [剪辑操作地图](docs/plan/视频剪辑.md#操作与入口) | [界面](internal/movie/view_windows.go) · [时间轴](internal/movie/strip_windows.go) | 小窗口、字幕输入焦点、预览定位 |
+| 剪辑布局、预览、素材、右键、波形 | [剪辑操作地图](docs/plan/视频剪辑.md#操作与入口) | [工作区](internal/movie/workspace_windows.go) · [预览与属性](internal/movie/view_windows.go) · [时间轴](internal/movie/strip_windows.go) | 小窗口面板互斥、字幕输入焦点、时间轴缩放、预览定位 |
 | 区间删除、变速、联动、撤销 | [时间与轨道](docs/arch/视频剪辑架构.md#时间与轨道) | [联动算法](internal/editor/ripple.go) · [界面操作](internal/movie/edit_windows.go) | 跨片段、带动效的图层、独立配乐 |
 | 区间预览、只导出一段 | [导出分流](docs/arch/视频剪辑架构.md#导出分流) | [播放](internal/movie/player_windows.go) · [导出对话框](internal/movie/dialog_windows.go) · [合成](internal/capture/render_windows.go) | 动效、配乐和淡入淡出从区间起点续接 |
 | 草稿恢复、导出和音画不同步 | [草稿与恢复](docs/tables/本地数据索引.md#草稿与恢复) · [导出分流](docs/arch/视频剪辑架构.md#导出分流) | [恢复](internal/movie/recovery_windows.go) · [合成](internal/capture/render_windows.go) | 旧草稿、取消导出、原素材不改写 |

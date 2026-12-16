@@ -3,6 +3,7 @@ package movie
 import (
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,17 +18,21 @@ import (
 type assetRef string
 
 type movieLibrary struct {
-	open   *ui.Signal[bool]
-	paths  *ui.Signal[[]string]
-	saved  int
-	narrow func() bool
-	known  map[string]bool
+	open      *ui.Signal[bool]
+	paths     *ui.Signal[[]string]
+	saved     int
+	narrow    func() bool
+	known     map[string]bool
+	covers    map[string]ui.Element
+	durations map[string]time.Duration
 }
 
 func (l *movieLibrary) init() {
 	l.open = ui.NewSignal(false)
 	l.paths = ui.NewSignalFunc([]string(nil), slices.Equal[[]string])
 	l.known = make(map[string]bool)
+	l.covers = make(map[string]ui.Element)
+	l.durations = make(map[string]time.Duration)
 }
 
 func mediaKind(path string) string {
@@ -72,6 +77,7 @@ func (m *movieEditor) rememberMedia() {
 	l := &m.library
 	var paths []string
 	for _, c := range m.project.Clips {
+		l.durations[c.Path] = c.Duration
 		paths = append(paths, c.Path)
 		for _, x := range c.Layers() {
 			if x.Kind == "image" {
@@ -120,6 +126,7 @@ func (m *movieEditor) collect(paths []string) {
 }
 
 func (m *movieEditor) showInspector() {
+	m.propertiesOpen.Set(true)
 	if m.library.narrow != nil && m.library.narrow() {
 		m.library.open.Set(false)
 	}
@@ -160,35 +167,97 @@ func (m *movieEditor) placeMedia(path string, at time.Duration) {
 func (m *movieEditor) mediaPanel() {
 	size := ui.Current().Size()
 	l := &m.library
-	l.narrow = func() bool { return size.Get().Width < 1090 }
+	over := ui.NewSignal(false)
 	ui.Column().Hidden(func() bool { return !l.open.Get() || m.theater.Get() }).Disabled(func() bool { return m.busy.Get() != "" }).
-		OnFileDrop(m.collect).Label("项目素材").Style(st.Width(func() float32 { return widget.Clamp(size.Get().Width*.18, 198, 252) }), st.Height(st.Fill), st.Radius(9), st.Background(cutPanel), st.Overflow(st.Clip)).Children(func() {
-		ui.Row().Style(st.Height(44), st.Align(st.Center), st.Padding(0, 8, 0, 14), st.Gap(8)).Children(func() {
-			ui.Text("素材库").Style(st.FontWeight(st.Semibold), st.FontSize(15))
+		OnFileDrop(m.collect).OnFileDragOver(over.Set).Label("项目素材").
+		Style(st.Width(func() float32 { return widget.Clamp(size.Get().Width*.194, 211, 284) }),
+			st.Height(st.Fill), st.Radius(12), st.Background(cutPanel), st.Overflow(st.Clip)).Children(func() {
+		ui.Row().Style(st.Height(44), st.NoShrink(true), st.Align(st.Center), st.Padding(0, 8, 0, 14), st.Gap(7)).Children(func() {
+			ui.Text("项目素材").Style(st.FontWeight(st.Semibold), st.FontSize(15))
+			ui.Text(func() string { return strconv.Itoa(len(l.paths.Get())) }).Style(st.TextColor(cutDim), st.FontSize(12))
 			widget.Spacer()
-			cutButton("add", "导入", "选择视频、图片或音乐", m.importMedia).Style(st.Background(cutTile))
 			cutButton("close", "", "收起素材库", func() { l.open.Set(false) })
 		})
 		cutRule()
-		ui.Column().Style(st.Height(0), st.Grow(1), st.Padding(9), st.Overflow(st.Scroll), st.Gap(6)).Children(func() {
-			ui.DynamicOn(func() int { return len(l.paths.Get()) }, func(_ int) {
-				for _, path := range l.paths.Peek() {
-					name, kind := filepath.Base(path), mediaKind(path)
-					ink := widget.Pick(kind == "film", cutBright, widget.Pick(kind == "music", st.Hex("#6be5c2"), st.Hex("#ffbc85")))
-					row := widget.ClickRow("使用 "+name, func() { m.placeMedia(path, m.project.At) }).Tooltip(path + "\n点击插入到播放头，或拖到时间轴").Drag(assetRef(path))
-					row.Style(st.Height(53), st.Background(cutTile), st.Padding(0, 9, 0, 9), st.Gap(9), st.Cursor(st.CursorGrab), st.Hover(st.Background(cutLine))).Children(func() {
-						ui.Box().Style(st.Size(34), st.Radius(6), st.Background(cutBase), st.Align(st.Center), st.Justify(st.Center)).Children(func() { widget.Glyph(kind, 19, ink) })
-						ui.Column().Style(st.Width(0), st.Grow(1), st.Gap(3)).Children(func() {
-							ui.Text(name).Style(st.SingleLine(true), st.TextColor(cutLight))
-							ui.Text(strings.ToUpper(strings.TrimPrefix(filepath.Ext(path), "."))).Style(st.TextColor(ink), st.FontSize(11))
-						})
-						widget.Glyph("add", 15, cutDim)
-					})
+		editorButton("import", "导入素材", "导入视频、图片或音乐到素材库", cutStrong, m.importMedia).
+			Label("导入").Style(st.Background(cutSelected), st.Hover(st.Background(st.Hex("#e3dcff"))), st.Height(34), st.Margin(10, 12, 4, 12))
+		ui.Column().Style(st.Height(0), st.Grow(1), st.Padding(4, 9, 4, 9), st.Overflow(st.Scroll), st.Gap(2)).Children(func() {
+			ui.Dynamic(func() {
+				clear(l.covers)
+				for _, path := range l.paths.Get() {
+					m.mediaRow(path)
 				}
 			})
 		})
-		ui.Text("拖到时间轴，或点击插入").Style(st.TextColor(cutDim), st.FontSize(12), st.Padding(10))
+		ui.Text("点击插入，或拖到时间轴").Style(st.TextColor(cutDim), st.FontSize(12), st.Padding(10, 14, 12, 14))
+		ui.Show(over.Get, func() {
+			ui.Column().Style(st.Position(st.Absolute), st.Top(3), st.Left(3), st.Bottom(3), st.Right(3),
+				st.Radius(10), st.Align(st.Center), st.Justify(st.Center), st.Gap(8), st.BorderWidth(2), st.BorderColor(cutAccent),
+				st.Background(st.RGBA(244, 240, 255, .96))).Children(func() {
+				widget.Glyph("import", 28, cutAccent)
+				ui.Text("松开加入素材库").Style(st.TextColor(cutStrong), st.FontWeight(st.Semibold))
+			})
+		})
 	})
+}
+
+func (m *movieEditor) mediaRow(path string) {
+	name, kind := filepath.Base(path), mediaKind(path)
+	bg, ink := st.Hex("#e3edff"), widget.Blue
+	switch kind {
+	case "music":
+		bg, ink = st.Hex("#cdf5e9"), cutTeal
+	case "image":
+		bg, ink = st.Hex("#ffead4"), st.Hex("#a6510a")
+	}
+	row := widget.ClickRow("使用 "+name, func() { m.placeMedia(path, m.project.At) }).Tooltip(path + "\n点击插入到播放头，或拖到时间轴").Drag(assetRef(path))
+	row.Style(st.Height(48), st.Padding(0, 6, 0, 6), st.Gap(8), st.Cursor(st.CursorGrab), st.Hover(st.Background(cutTile))).Children(func() {
+		m.library.covers[path] = ui.Box().Style(st.Size(60, 36), st.Radius(6), st.Background(bg), st.Overflow(st.Clip)).
+			Draw(func(p *ui.Painter, r ui.Rect) {
+				if cover := m.mediaCover(path, kind); cover != nil {
+					p.Clip(r, 6, func() { p.Image(cover, r, widget.Pick(kind == "image", ui.Contain, ui.Cover)) })
+					return
+				}
+				p.Icon(widget.Vectors()[kind], widget.Box(r.X+20, r.Y+8, 20, 20), ink)
+			})
+		ui.Column().Style(st.Width(0), st.Grow(1), st.Gap(4)).Children(func() {
+			ui.Text(name).Style(st.SingleLine(true), st.FontWeight(st.Semibold))
+			ext := strings.ToUpper(strings.TrimPrefix(filepath.Ext(path), "."))
+			ui.Text(func() string {
+				if kind == "film" {
+					m.revision.Get()
+					if duration := m.library.durations[path]; duration > 0 {
+						d := movieTime(duration)
+						return ext + "  ·  " + d[:len(d)-4]
+					}
+				}
+				return ext
+			}).Style(st.TextColor(cutDim), st.FontSize(12), st.SingleLine(true))
+		})
+		widget.Glyph("add", 16, cutDim)
+	})
+}
+
+// Read existing thumbnails by reference. A library row never creates a
+// second decoder or holds onto the original image after eviction.
+func (m *movieEditor) mediaCover(path, kind string) *ui.Bitmap {
+	if kind == "image" {
+		return m.canvas.art[path]
+	}
+	if kind == "film" {
+		for _, k := range m.strip.order {
+			if k.path == path && !k.visual.HasVisual() && m.strip.cache[k] != nil {
+				return m.strip.cache[k]
+			}
+		}
+	}
+	return nil
+}
+
+func (l *movieLibrary) refreshCover(path string) {
+	if box, ok := l.covers[path]; ok {
+		box.Repaint()
+	}
 }
 
 func (s *movieStrip) dropTime(pt ui.Point) time.Duration {
@@ -225,7 +294,7 @@ func (s *movieStrip) drawInsertion(p *ui.Painter, r ui.Rect) {
 		return
 	}
 	x := r.X + s.x(s.dropAt)
-	c := st.Hex("#66e4be")
+	c := cutTeal
 	p.Fill(widget.Box(x-1, r.Y+18, 2, s.barY()-22), c, 1)
 	b := widget.Box(widget.Clamp(x-50, r.X, r.X+r.W-100), r.Y, 100, 22)
 	p.Fill(b, c, 4)

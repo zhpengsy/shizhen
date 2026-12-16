@@ -33,11 +33,6 @@ var (
 		bmp, _ := ui.DecodeBitmap(data)
 		return bmp
 	})
-	Landscape = sync.OnceValue(func() *ui.SVG {
-		data := assets.Landscape()
-		svg, _ := ui.ParseSVG(data)
-		return svg
-	})
 )
 
 func Pick[T any](cond bool, yes, no T) T {
@@ -87,8 +82,8 @@ func Spacer() { ui.Box().Style(st.Grow(1)) }
 
 func Rule() { ui.Box().Style(st.Height(1), st.Width(st.Fill), st.Background(Stroke)) }
 
-func Flip(on bool, fn func()) {
-	ClickRow(Pick(on, "关闭", "开启"), fn).Style(st.Size(36, 21), st.Padding(3), st.Radius(11),
+func Flip(on bool, fn func()) ui.Element {
+	return ClickRow(Pick(on, "关闭", "开启"), fn).Style(st.Size(36, 21), st.Padding(3), st.Radius(11),
 		st.Justify(Pick(on, st.End, st.Start)), st.Background(Pick(on, Blue, st.Hex("#bbc5d5"))),
 		st.Hover(st.Background(Pick(on, st.Hex("#2052e1"), Muted)))).Children(func() {
 		ui.Box().Style(st.Size(15), st.Radius(8), st.Background(White))

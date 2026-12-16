@@ -28,6 +28,25 @@ func (d *dashboard) startMovie(name string) {
 		}
 		path = file
 	}
+	d.openMovie(path)
+}
+
+func (d *dashboard) dropMovie(paths []string) {
+	if d.page.Peek() != "home" || len(paths) == 0 {
+		return
+	}
+	if len(paths) != 1 {
+		d.message("请先拖入一个视频或草稿，其他素材可在剪辑窗口添加")
+		return
+	}
+	d.openMovie(paths[0])
+}
+
+func (d *dashboard) openMovie(path string) {
+	if !movie.CanOpen(path) {
+		d.message("请选择 MP4 视频或拾帧草稿（.sze）")
+		return
+	}
 	cmd, err := worker.Command(context.Background(), worker.Editor)
 	if !d.check(err) {
 		return

@@ -151,7 +151,7 @@ func (s *Studio) ensureMain() {
 		return
 	}
 	s.main = mygo.NewWindow(mygo.WindowOptions{
-		Title: appName, Width: 824, Height: 578, MinWidth: 680, MinHeight: 510,
+		Title: appName, Width: homeWidth, Height: homeHeight, MinWidth: homeMinWidth, MinHeight: homeMinHeight,
 		TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 48, HideWindowButtons: true,
 		BackgroundColor: "#ffffff", Hidden: true, Content: ui.View(s.desk.view),
 	})
