@@ -81,6 +81,7 @@ type job struct {
 	recording    atomic.Bool
 	paused       atomic.Bool
 	saving       atomic.Bool
+	homeOpened   bool // UI thread only, the user reopened the dashboard during this recording
 }
 
 // Run dispatches a helper before acquiring the tray single-instance lock.

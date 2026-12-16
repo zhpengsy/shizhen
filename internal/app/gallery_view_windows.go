@@ -131,10 +131,11 @@ func (d *dashboard) card(item media.Item) {
 	ext := strings.ToUpper(strings.TrimPrefix(filepath.Ext(item.Name), "."))
 	preview := func() { d.showPreview(item) }
 	action, icon, run := "定位", "folder", func() { d.check(d.s.Reveal(item.Name)) }
+	screenshot := media.IsScreenshot(item.Name)
 	switch {
 	case ext == "MP4":
 		action, icon, run = "剪辑", "split", func() { d.startMovie(item.Name) }
-	case media.IsScreenshot(item.Name):
+	case screenshot:
 		action, icon, run = "编辑", "pen", func() { d.check(d.s.Edit(item.Name)) }
 	}
 	ui.Column().Style(st.Grow(1), st.Width(0), st.Height(st.Fill), st.Gap(4)).Children(func() {
@@ -142,7 +143,7 @@ func (d *dashboard) card(item media.Item) {
 			PopoverMenu(func(m *ui.Menu) {
 				m.Item("预览").OnClick(preview)
 				if action != "定位" {
-					m.Item(action).OnClick(run)
+					m.Item(action).Disabled(screenshot && d.isRecording()).OnClick(run)
 				}
 				m.Separator()
 				m.Item("在文件夹中显示").OnClick(func() { d.check(d.s.Reveal(item.Name)) })
@@ -170,7 +171,9 @@ func (d *dashboard) card(item media.Item) {
 			ui.Text(fileDate(item.Created)).Style(st.FontSize(12), st.SingleLine(true), st.TextColor(widget.Muted))
 			widget.Spacer()
 			ui.Text(fileSize(item.Size)).Style(st.FontSize(11), st.TextColor(widget.Muted), st.SingleLine(true))
-			widget.IconButton(icon, action+" "+item.Name, run).Style(st.Size(24))
+			widget.IconButton(icon, action+" "+item.Name, run).
+				Disabled(func() bool { return screenshot && d.isRecording() }).
+				Style(st.Size(24), st.Disabled(st.Opacity(.42)))
 		})
 	})
 }

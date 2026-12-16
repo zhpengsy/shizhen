@@ -17,6 +17,7 @@ type dashboard struct {
 	s             *Studio
 	page, toast   *ui.Signal[string]
 	options       *ui.Signal[Options]
+	recording     *ui.Signal[recordingPhase]
 	revision      *ui.Signal[int]
 	items         *ui.Signal[[]media.Item]
 	filter        *ui.Signal[string]
@@ -50,11 +51,13 @@ func newDashboard(s *Studio) *dashboard {
 		o.GIFFPS = 10
 	}
 	return &dashboard{s: s, page: ui.NewSignal("sleep"), toast: ui.NewSignal(""),
-		options: ui.NewSignal(o), revision: ui.NewSignal(0), items: ui.NewSignalFunc([]media.Item{}, nil),
+		options: ui.NewSignal(o), recording: ui.NewSignal(recIdle), revision: ui.NewSignal(0), items: ui.NewSignalFunc([]media.Item{}, nil),
 		homeLimit: 8, homeFilter: "all", filter: ui.NewSignal("all"), file: ui.NewSignal(media.Item{}), historyScroll: ui.NewScrollState(),
 		previewMuted: ui.NewSignal(false),
 		posters:      map[string]*ui.Signal[*ui.Bitmap]{}, keyChoice: ui.NewSignal("")}
 }
+
+func (d *dashboard) isRecording() bool { return d.recording.Get() != recIdle }
 
 func (d *dashboard) open(settings bool) {
 	d.goPage(widget.Pick(settings, "settings", "home"))
@@ -218,7 +221,7 @@ func (d *dashboard) header(page string) {
 					widget.Glyph("folder", 17, widget.Muted)
 					ui.Text("打开目录").Style(st.FontSize(13), st.TextColor(widget.Muted))
 				})
-				widget.IconButton("settings", "设置", func() { d.goPage("settings") })
+				widget.IconButton("settings", "设置", func() { d.goPage("settings") }).Disabled(d.isRecording).Style(st.Disabled(st.Opacity(.42)))
 				ui.Box().Style(st.Size(1, 18), st.Background(widget.Stroke))
 			}
 			widget.IconButton("minimize", "最小化", func() { w.Minimize() })

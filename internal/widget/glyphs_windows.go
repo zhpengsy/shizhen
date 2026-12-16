@@ -59,6 +59,7 @@ var glyphs = map[string]string{
 	"close":       `<path d="m5 5 14 14M19 5 5 19"/>`,
 	"film":        `<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7.5 4v16m9-16v16M3 9h4.5M3 15h4.5m9-6H21m-4.5 6H21"/>`,
 	"sound":       `<path d="M3 9v6h4l5 4V5L7 9H3Zm13 0q3 3 0 6m3-9q5 6 0 12"/>`,
+	"home":        `<path d="M3 10.5 12 3l9 7.5M5 9v10a1.5 1.5 0 0 0 1.5 1.5H10V14h4v6.5h3.5A1.5 1.5 0 0 0 19 19V9"/>`,
 	"play":        `<path d="M6 4.8q0-1.6 1.4-.8l12 7.2q1.4.8 0 1.6L7.4 20q-1.4.8-1.4-.8Z" stroke="none" fill="currentColor"/>`,
 	"pause":       `<path d="M8.5 5v14m7-14v14" stroke-width="4"/>`,
 	"stop":        `<rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor" stroke="none"/>`,

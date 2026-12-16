@@ -270,9 +270,11 @@ func (d *dashboard) previewView(item media.Item) {
 			if media.IsScreenshot(item.Name) {
 				ui.Show(func() bool { d.revision.Get(); return d.photo != nil }, func() {
 					widget.IconButton("ocr", picker.ToolHint("ocr"), d.recognizeText)
-					widget.IconButton("pin", "钉在桌面 (F3)", d.pinPreview)
+					widget.IconButton("pin", "钉在桌面 (F3)", d.pinPreview).Disabled(d.isRecording).Style(st.Disabled(st.Opacity(.42)))
 					widget.ActionButton("复制", "copy", false, copyImage)
-					widget.ActionButton("编辑", "pen", true, func() { d.check(d.s.Edit(item.Name)) })
+					ui.Show(func() bool { return !d.isRecording() }, func() {
+						widget.ActionButton("编辑", "pen", true, func() { d.check(d.s.Edit(item.Name)) })
+					})
 				})
 			}
 		})

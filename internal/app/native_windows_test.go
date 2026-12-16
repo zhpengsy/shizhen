@@ -620,8 +620,13 @@ func TestRecordingClockDoesNotInterruptClick(t *testing.T) {
 	j := &job{kind: "video", ctx: ctx, stop: stop, toggle: make(chan struct{}, 1)}
 	j.recording.Store(true)
 	s := Studio{job: j, bar: ui.NewSignal(&controlState{Stage: "recording", Kind: "video", PauseKey: "F3"})}
+	var events []workerEvent
+	s.report = func(e workerEvent) { events = append(events, e) }
 	v := ui.NewTester(s.controlView, 258, 54)
 	defer v.Close()
+	if err := v.Click("打开拾帧主界面"); err != nil || len(events) != 1 || !events[0].OpenMain || len(j.toggle) != 0 || ctx.Err() != nil {
+		t.Fatal("home button should only wake the host", err, events)
+	}
 	pos := widget.Point(187, 26)
 	v.PressButton(pos, 0, 1)
 	s.bar.Set(&controlState{Stage: "recording", Kind: "video", Seconds: 1, PauseKey: "F3"})

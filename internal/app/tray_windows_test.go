@@ -29,14 +29,26 @@ func TestTrayActions(t *testing.T) {
 	if item := s.trayMenu().ItemByID("video"); item.Label != "开始录制 GIF" || item.Accelerator != "F4" {
 		t.Fatal("GIF tray action")
 	}
-	j := &job{ctx: ctx, stop: stop, kind: "video", toggle: make(chan struct{}, 1)}
+	j := &job{ctx: ctx, stop: stop, kind: "video", toggle: make(chan struct{}, 1), focus: make(chan struct{}, 1)}
 	s.job = j
 	menu = s.trayMenu()
 	if menu.ItemByID("cancel") == nil || menu.ItemByID("shot") != nil {
 		t.Fatal("unexpected selection commands")
 	}
+	s.activate(false)
+	if len(j.focus) != 1 || j.homeOpened {
+		t.Fatal("must return to the selection before recording starts")
+	}
+	<-j.focus
 	j.recording.Store(true)
 	menu = s.trayMenu()
+	if menu.ItemByID("open").Label != "打开拾帧" || menu.ItemByID("controls") == nil {
+		t.Fatal("recording needs separate home and controller commands")
+	}
+	menu.ItemByID("controls").Click(nil, nil)
+	if len(j.focus) != 1 || j.homeOpened {
+		t.Fatal("controller command should only request focus")
+	}
 	pause := menu.ItemByID("pause")
 	if pause == nil || pause.Label != "暂停录制" || pause.Accelerator != "F5" {
 		t.Fatal("pause missing")
@@ -67,6 +79,64 @@ func TestTrayActions(t *testing.T) {
 	if menu.ItemByID("pause") != nil || menu.ItemByID("stop") != nil || len(j.toggle) != 0 || quit == nil || quit.Label != "保存完成后退出" {
 		t.Fatal("recording actions remained while flushing file")
 	}
+}
+
+// Exercise native show/hide without capturing the desktop, registering a tray
+// icon or taking focus from the user's applications.
+func attachRecordingDashboard(t *testing.T, s *Studio) {
+	t.Helper()
+	mygo.RunOnMain(func() {
+		s.desk = newDashboard(s)
+		s.main = mygo.NewWindow(mygo.WindowOptions{Width: homeWidth, Height: homeHeight,
+			Hidden: true, DisableFocus: true, Frameless: true, DisableShadow: true,
+			SkipTaskbar: true, IgnoreMouseEvents: true, Content: ui.View(s.desk.view)})
+		s.main.SetOpacity(0)
+	})
+	t.Cleanup(func() {
+		mygo.RunOnMain(func() {
+			s.desk.suspend()
+			if s.idleTimer != nil {
+				s.idleTimer.Stop()
+			}
+			s.main.Destroy()
+		})
+	})
+}
+
+func TestNativeRecordingHome(t *testing.T) {
+	if testStudio == nil {
+		t.Skip("requires MyGo event loop")
+	}
+	cfg := testConfig(t.TempDir())
+	cfg.Options.VideoFormat = "gif"
+	j := newJob("video", "", cfg, mygo.Point{})
+	defer j.stop()
+	s := &Studio{job: j, cfg: cfg}
+	attachRecordingDashboard(t, s)
+	mygo.RunOnMain(func() {
+		previous := s.beginCapture()
+		j.recording.Store(true)
+		s.updateTray("")
+		s.openRecordingHome()
+		if !s.main.IsVisible() || s.desk.recording.Peek() != recRunning || s.active() != j || j.ctx.Err() != nil {
+			t.Error("in-process recording could not open home")
+		}
+		s.hideToTray()
+		s.trayMenu().ItemByID("open").Click(nil, nil)
+		if !s.main.IsVisible() || s.desk.page.Peek() != "home" || j.ctx.Err() != nil {
+			t.Error("tray did not reopen home")
+		}
+		s.Stop()
+		j.saving.Store(true)
+		s.updateTray("")
+		if s.desk.recording.Peek() != recSaving {
+			t.Error("lost saving state")
+		}
+		s.finishCapture(previous, Result{Message: "GIF 动图已保存"})
+		if !s.main.IsVisible() || s.desk.toast.Peek() != "GIF 动图已保存" || s.desk.recording.Peek() != recIdle {
+			t.Error("background recording ignored the reopened dashboard")
+		}
+	})
 }
 
 func TestQuitWaitsForCapture(t *testing.T) {

@@ -63,6 +63,10 @@ func runHelper(capture captureFunc) bool {
 	defer j.stop()
 	s := &Studio{job: j, cfg: j.config, keys: j.keys}
 	s.report = func(ev workerEvent) {
+		if ev.OpenMain {
+			// The mouse click belongs to the floating bar in this process.
+			desktop.AllowForeground(os.Getppid())
+		}
 		if out.Encode(ev) != nil {
 			j.stop()
 		}
@@ -139,6 +143,7 @@ func readPinPixels(p *pinImage, in *json.Decoder, pipe io.Reader) error {
 
 type workerEvent struct {
 	Recording, Paused, Scrolling, Saving bool
+	OpenMain                             bool `json:",omitempty"`
 	Result                               *Result
 }
 
@@ -161,11 +166,7 @@ func (s *Studio) readControls(j *job, in *json.Decoder) {
 		case "finish":
 			s.FinishScroll()
 		case "focus":
-			mygo.RunOnMain(func() {
-				if s.active() == j {
-					s.activate(false)
-				}
-			})
+			mygo.RunOnMain(func() { s.focusCapture(j) })
 		}
 	}
 }
@@ -236,6 +237,15 @@ func (s *Studio) runCaptureWorker(j *job, ready time.Time) (Result, bool) {
 					}
 				}
 				break
+			}
+			if ev.OpenMain {
+				// A button click is not a recording state transition.
+				mygo.RunOnMain(func() {
+					if s.active() == j {
+						s.openRecordingHome()
+					}
+				})
+				continue
 			}
 			j.recording.Store(ev.Recording)
 			j.paused.Store(ev.Paused)

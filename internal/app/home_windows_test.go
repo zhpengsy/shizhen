@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"jietuluping/internal/media"
@@ -18,6 +19,67 @@ func homeClick(t *testing.T, v *ui.Tester, name string) {
 	t.Helper()
 	if err := v.Click(name); err != nil {
 		t.Fatal(err, v.Texts())
+	}
+}
+
+func TestRecordingHome(t *testing.T) {
+	d := testStudioView(t)
+	s := d.s
+	j := newJob("video", "", s.cfg, mygo.Point{})
+	defer j.stop()
+	s.job = j
+	j.recording.Store(true)
+	s.updateTray("")
+	d.items.Set([]media.Item{{Name: "示例.mp4"}, {Name: "示例.png"}})
+	v := ui.NewTester(d.view, homeWidth, homeHeight)
+	defer v.Close()
+	v.Frame()
+	if !v.HasText("录制中 · MP4") || v.HasText("开始录屏") || !v.HasText("打开文件") {
+		t.Fatal(v.Texts())
+	}
+	if _, ok := v.Find("剪辑 示例.mp4"); !ok || !v.DragFiles(widget.Point(755, 128)) {
+		t.Fatal("editor and drop target must remain available")
+	}
+	v.DragFilesOut()
+	testkit.Snapshot(t, "recording-home", v.Image())
+	homeClick(t, v, "暂停录制")
+	if len(j.toggle) != 1 || j.ctx.Err() != nil {
+		t.Fatal("home did not pause the current job")
+	}
+	<-j.toggle
+	j.paused.Store(true)
+	s.updateTray("")
+	v.Resize(664, 480)
+	v.SetScale(1.5)
+	v.Frame()
+	pause, ok := v.Find("继续录制")
+	end, found := v.Find("停止并保存")
+	if !ok || !found || pause.X+pause.W > end.X || end.W < 92 || !v.HasText("已暂停 · MP4") {
+		t.Fatal("compact recording controls", pause, end, v.Texts())
+	}
+	testkit.Snapshot(t, "recording-paused", v.Image())
+	homeClick(t, v, "继续录制")
+	if len(j.toggle) != 1 {
+		t.Fatal("resume missing")
+	}
+	j.paused.Store(false)
+	s.updateTray("")
+	v.Frame()
+	homeClick(t, v, "停止并保存")
+	if j.ctx.Err() == nil || s.active() != j {
+		t.Fatal("stop must wait for the encoder")
+	}
+	j.saving.Store(true)
+	s.updateTray("")
+	v.Frame()
+	if v.HasText("停止并保存") || !v.HasText("正在保存") || !v.HasText("打开文件") {
+		t.Fatal("incorrect saving state", v.Texts())
+	}
+	s.job = nil
+	s.updateTray("")
+	v.Frame()
+	if !v.HasText("开始录屏") || v.HasText("正在保存") {
+		t.Fatal("capture actions did not recover", v.Texts())
 	}
 }
 

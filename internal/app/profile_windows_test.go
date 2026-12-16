@@ -279,6 +279,9 @@ func testControls(s *Studio, j *job) (Result, error) {
 			case <-j.toggle:
 				j.paused.Store(paused)
 				s.updateTray("")
+				if paused {
+					mygo.RunOnMain(s.openRecordingHome)
+				}
 			case <-timeout:
 				return Result{}, fmt.Errorf("toggle timeout")
 			}
@@ -311,7 +314,10 @@ func TestCaptureWorkerControls(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			j := newJob(kind, "", testConfig(t.TempDir()), mygo.Point{})
 			defer j.stop()
-			s := &Studio{job: j}
+			s := &Studio{job: j, cfg: j.config}
+			if kind == "video" {
+				attachRecordingDashboard(t, s)
+			}
 			done := make(chan Result, 1)
 			go func() { r, _ := s.runCaptureWorker(j, time.Time{}); done <- r }()
 			check := func(ready func() bool) {
@@ -332,7 +338,14 @@ func TestCaptureWorkerControls(t *testing.T) {
 			if kind == "video" {
 				check(j.recording.Load)
 				s.Pause()
-				check(j.paused.Load)
+				check(func() bool { return j.paused.Load() && s.main.IsVisible() })
+				mygo.RunOnMain(func() {
+					if !j.homeOpened || s.desk.page.Peek() != "home" || s.desk.recording.Peek() != recPaused || !j.recording.Load() {
+						t.Error("opening home from the worker lost the paused recording")
+					}
+					// Starting the editor hides the dashboard. Saving must not raise it.
+					s.hideToTray()
+				})
 				s.Pause()
 				check(func() bool { return !j.paused.Load() })
 				s.shortcut("video")
@@ -345,6 +358,12 @@ func TestCaptureWorkerControls(t *testing.T) {
 			case r := <-done:
 				if r.Name != want || r.Error != "" || kind == "video" && !j.saving.Load() {
 					t.Fatal(r)
+				}
+				if kind == "video" {
+					mygo.RunOnMain(func() { s.finishCapture(foreground, r) })
+					if s.main.IsVisible() {
+						t.Fatal("recording completion covered the editor")
+					}
 				}
 			case <-time.After(5 * time.Second):
 				t.Fatal("worker did not exit")

@@ -76,15 +76,15 @@ func (s *Studio) trayMenu() *mygo.Menu {
 			trayItem("cancel", "取消长截图", "", j.stop))
 		exitLabel = "取消长截图并退出"
 	case j.saving.Load():
-		open.Label = "正在保存录制内容"
+		items = append(items, &mygo.MenuItem{Label: "正在保存录制内容", Disabled: true})
 		exitLabel = "保存完成后退出"
 	case j.recording.Load():
-		open.Label = "显示录制控制条"
 		label := "暂停录制"
 		if j.paused.Load() {
 			label = "继续录制"
 		}
 		items = append(items,
+			trayItem("controls", "显示录制控制条", "", func() { s.focusCapture(j) }),
 			trayItem("pause", label, keys["pause"], func() {
 				if s.active() == j {
 					s.Pause()
@@ -106,12 +106,16 @@ func (s *Studio) updateTray(message string) {
 		s.report(workerEvent{Recording: j.recording.Load(), Paused: j.paused.Load(), Scrolling: j.scrolling.Load(), Saving: j.saving.Load()})
 		return
 	}
-	if s.tray == nil {
-		return
-	}
 	s.mu.Lock()
 	j, keys := s.job, s.keys
 	s.mu.Unlock()
+	// Recording transitions run on the UI thread even without a tray.
+	if s.desk != nil && (j == nil || j.kind == "video") {
+		s.desk.recording.Set(j.recordingPhase())
+	}
+	if s.tray == nil {
+		return
+	}
 	tip := appName
 	if j != nil {
 		switch {
@@ -140,25 +144,43 @@ func (s *Studio) updateTray(message string) {
 	s.tray.SetToolTip(tip)
 }
 
-// Activate is shared by the tray, another launch, and a notification click.
-// Never put the main window over a recording or a full-screen selection.
+// Tray clicks and a second launch may open the dashboard once the recording
+// has started. Keep the picker, countdown and long screenshots undisturbed.
 func (s *Studio) activate(settings bool) {
-	if j := s.active(); j != nil {
-		if s.pickerWindow != nil {
-			s.pickerWindow.Focus()
-		} else if s.tools != nil && s.tools.IsVisible() {
-			s.tools.Focus()
-		} else {
-			select {
-			case j.focus <- struct{}{}:
-			default:
-			}
-		}
+	if s.quitting {
 		return
+	}
+	if j := s.active(); j != nil {
+		phase := j.recordingPhase()
+		if phase == recIdle || s.report != nil {
+			s.focusCapture(j)
+			return
+		}
+		j.homeOpened = true
+		s.desk.recording.Set(phase)
+		settings = false
 	}
 	s.ensureMain()
 	s.desk.open(settings)
 	s.showMain()
+}
+
+// A focus request always targets the capture UI, including in the worker
+// which has no dashboard and must never echo a request back to the host.
+func (s *Studio) focusCapture(j *job) {
+	if s.active() != j || s.quitting {
+		return
+	}
+	if s.pickerWindow != nil {
+		s.pickerWindow.Focus()
+	} else if s.tools != nil && s.tools.IsVisible() {
+		s.tools.Focus()
+	} else if s.report == nil {
+		select {
+		case j.focus <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (s *Studio) closeMain(e *mygo.CloseEvent) {
@@ -293,6 +315,19 @@ func (s *Studio) finishCapture(previous mainVisibility, out Result) {
 	}
 	s.releaseWhenIdle()
 	s.updateTray(out.Message)
+	// An explicit reopen supersedes the state at the start of recording.
+	// In particular, launching the editor hides the dashboard again.
+	if j != nil && j.homeOpened {
+		switch {
+		case s.main == nil || !s.main.IsVisible():
+			previous = inTray
+		case s.main.IsMinimized():
+			previous = minimized
+		default:
+			s.desk.result(out)
+			return
+		}
+	}
 	// A fresh screenshot should leave the user's paste destination alone.
 	// Even ShowInactive would bring the hidden window back over that app.
 	if j != nil && j.kind == "shot" && (j.source == "" || out.Pin != nil) && (previous == foreground || previous == unfocused) {
